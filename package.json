@@ -2,9 +2,16 @@
   "name": "@izumi-framework/izumi-chibi-ts",
   "version": "0.0.6",
   "description": "Chibi Izumi - A TypeScript replica of Scala's distage-core library",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "main": "./dist/distage/index.js",
+  "types": "./dist/distage/index.d.ts",
   "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/distage/index.d.ts",
+      "import": "./dist/distage/index.js",
+      "default": "./dist/distage/index.js"
+    }
+  },
   "files": [
     "dist",
     "src",

@@ -10,3 +10,4 @@ coverage/
 *.swo
 result
 *.tgz
+.codegraph/
