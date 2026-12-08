@@ -27,6 +27,14 @@ npm run check:package  # the packed package, compiled by a user's project with T
   documents show them character for character: after changing one, record its output and run
   `npm run docs:embed`.
 - No `any`, no `@ts-ignore`, no module-level mutable state, no Node API outside `src/roles`.
+- The test runner transforms decorators the legacy way, because `tsconfig.json` has
+  `experimentalDecorators` for the tests of `@Id`; without that option it does not transform
+  decorators at all, and a test file with one fails to load with `SyntaxError: Invalid or
+  unexpected token`. Standard decorators are therefore tested through a program that `tsc`
+  compiles (`tests/fixtures/standard-decorators`).
+- The test runner keeps transformed files under `node_modules/.vitest-cache` and does not notice a
+  change of that option: delete the directory and `node_modules/.vite` after changing a compiler
+  option that affects how the tests are transformed.
 
 [docs/architecture.md](docs/architecture.md) describes the layout of the sources and of the tests;
 [docs/design-decisions.md](docs/design-decisions.md) gives the reasons behind the design.
