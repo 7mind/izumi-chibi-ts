@@ -1,0 +1,35 @@
+MODEL r1
+BIND b1 k0 x0:v1,x2:v1 -
+BIND b2 k0 x0:v0 -
+BIND b3 k1 x2:v0 -
+ROOTS k0
+ACT a0 x0:v1,x2:v0
+ACT a1 x0:v1,x2:v1
+ACT a2 x0:v0,x2:v0
+VERIFY v0 -
+END
+MODEL r2
+BIND b10 k4 x0:v1,x1:v0 -
+BIND b11 k4 x0:v0,x1:v1 -
+ROOTS k4
+ACT a0 x0:v0,x1:v0
+ACT a1 x0:v1,x1:v0
+ACT a2 x0:v1,x1:v1
+VERIFY v0 -
+END
+MODEL r3
+BIND b0 k0 - -
+BIND b1 k0 repo:prod -
+ROOTS k0
+ACT a0 repo:prod
+ACT a1 repo:dummy
+VERIFY v0 -
+END
+MODEL r4
+BIND b0 k0 - -
+BIND b1 k0 repo:prod -
+BIND b2 k9 repo:dummy -
+ROOTS k0
+ACT a0 repo:dummy
+VERIFY v0 -
+END

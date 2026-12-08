@@ -11,3 +11,10 @@ coverage/
 result
 *.tgz
 .codegraph/
+# throwaway experiments and debug scripts: local only, never committed
+/debug/
+# drafts and working notes: local only, never committed
+/docs/drafts/
+# agent harness state and worktrees
+/.pi/
+/.worktrees/

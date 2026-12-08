@@ -1,0 +1,13 @@
+PLAN r1 a0 OK calls= sets= imports=k0
+PLAN r1 a1 OK calls=k0=b1 sets= imports=
+PLAN r1 a2 OK calls=k0=b2 sets= imports=
+VER r1 v0 OK
+PLAN r2 a0 OK calls= sets= imports=k4
+PLAN r2 a1 OK calls=k4=b10 sets= imports=
+PLAN r2 a2 OK calls= sets= imports=k4
+VER r2 v0 OK
+PLAN r3 a0 OK calls=k0=b1 sets= imports=
+PLAN r3 a1 OK calls=k0=b0 sets= imports=
+VER r3 v0 FAIL ShadowedActivation@k0
+PLAN r4 a0 OK calls=k0=b0 sets= imports=
+VER r4 v0 OK
