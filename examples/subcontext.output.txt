@@ -1,0 +1,13 @@
+Plan of [Subcontext<Handler>] under {}:
+  1. Database := class Database
+  2. Subcontext<Handler> := subcontext
+     1. import Database
+     2. local Request
+     3. Transaction := resource(Database, Request)
+     4. Handler := class Handler(Transaction)
+begin 1
+commit 1
+result of select 1
+begin 2
+commit 2
+result of select 2

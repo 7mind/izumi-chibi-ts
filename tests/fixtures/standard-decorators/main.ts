@@ -34,5 +34,5 @@ console.log(JSON.stringify({
   db: service.db.name,
   app: service.app,
   plugins: [...service.plugins].map(plugin => plugin.name),
-  dependencies: Functoid.fromClass(Service).dependencies.map(String),
+  dependencies: Functoid.fromConstructor(Service).dependencies.map(String),
 }));

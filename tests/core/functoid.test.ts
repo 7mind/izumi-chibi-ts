@@ -25,15 +25,15 @@ describe('a functoid', () => {
   });
 
   it('is a constructor with the keys of its parameters', () => {
-    const service = made(Functoid.fromClass(Service, [Config, Suffix]));
+    const service = made(Functoid.fromConstructor(Service, [Config, Suffix]));
     expect(service).toBeInstanceOf(Service);
     expect([service.config.name, service.suffix]).toEqual(['c', '!']);
   });
 
   it('is a value', () => {
     const config = new Config('pure');
-    expect(Functoid.pure(config).dependencies).toEqual([]);
-    expect(made(Functoid.pure(config))).toBe(config);
+    expect(Functoid.constant(config).dependencies).toEqual([]);
+    expect(made(Functoid.constant(config))).toBe(config);
   });
 
   it('can be mapped, also when it is asynchronous or holds a resource', async () => {
@@ -65,6 +65,22 @@ describe('a functoid', () => {
 });
 
 describe('a lifecycle', () => {
+  it('can be used on its own: acquire, use, release', async () => {
+    const log: string[] = [];
+    const lifecycle = Lifecycle.make(async () => { log.push('acquire'); return 2; }, async value => { log.push(`release ${value}`); });
+    expect(await lifecycle.use(async n => { log.push('use'); return n * 2; })).toBe(4);
+    expect(log).toEqual(['acquire', 'use', 'release 2']);
+    log.length = 0;
+    const boom = new Error('boom');
+    expect(await rejection(() => lifecycle.use(() => { throw boom; }))).toBe(boom);
+    expect(log).toEqual(['acquire', 'release 2']);
+    // the error of the function is the one that is thrown when the release fails as well
+    const stuck = Lifecycle.make(() => 1, () => { throw new Error('stuck'); });
+    expect(await rejection(() => stuck.use(() => { throw boom; }))).toBe(boom);
+    expect(await rejection(() => stuck.use(() => 1))).toEqual(new Error('stuck'));
+    expect(await Lifecycle.pure(5).use(n => n + 1)).toBe(6);
+  });
+
   it('can be a value without a release', () => {
     const K = DIKey.token<number>('K');
     const locator = injector.produce(new ModuleDef().make(K).from().lifecycle([], () => Lifecycle.pure(7).map(n => n + 1)), [K]);

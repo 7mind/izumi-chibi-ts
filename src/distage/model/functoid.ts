@@ -33,18 +33,18 @@ export class Functoid<out T> {
   }
 
   /** The constructor of a class whose parameters are described with `@Reflected` or `ApplyReflection`. */
-  static fromClass<C extends new (...args: never[]) => unknown>(cls: C): Functoid<InstanceType<C>>;
+  static fromConstructor<C extends new (...args: never[]) => unknown>(cls: C): Functoid<InstanceType<C>>;
   /** The constructor of a class with the keys of its parameters. */
-  static fromClass<C extends new (...args: never[]) => unknown, const Deps extends readonly AnyKey[]>(
+  static fromConstructor<C extends new (...args: never[]) => unknown, const Deps extends readonly AnyKey[]>(
     cls: C & (new (...args: TypesOf<Deps>) => unknown),
     deps: Deps,
   ): Functoid<InstanceType<C>>;
-  static fromClass(cls: new (...args: never[]) => unknown, deps?: readonly AnyKey[]): Functoid<unknown> {
+  static fromConstructor(cls: new (...args: never[]) => unknown, deps?: readonly AnyKey[]): Functoid<unknown> {
     return new Functoid(classProvider(cls, deps === undefined ? constructorDependencies(cls) : keysOf(deps)));
   }
 
   /** A value that exists already. */
-  static pure<T>(value: T): Functoid<T> {
+  static constant<T>(value: T): Functoid<T> {
     return new Functoid(valueProvider(value));
   }
 

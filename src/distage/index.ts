@@ -17,6 +17,7 @@ export { Lifecycle } from './model/lifecycle.js';
 export type { Acquired } from './model/lifecycle.js';
 export { ApplyReflection, Id, Reflected } from './model/reflection.js';
 export { Binding } from './model/binding.js';
+export { Marker } from './model/marker.js';
 export type { BindingKind, SubcontextDefinition } from './model/binding.js';
 export type { Provider } from './model/provider.js';
 export type { Origin } from './model/origin.js';

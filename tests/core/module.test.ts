@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Activation, Axis, DIKey, DefinitionError, Functoid, Injector, ModuleDef } from '../../src/distage/index.js';
+import { Activation, Axis, AxisPoint, DIKey, DefinitionError, Functoid, Injector, Marker, ModuleDef } from '../../src/distage/index.js';
 
 class Config {
   constructor(readonly name: string) {}
@@ -83,6 +83,32 @@ describe('a module', () => {
     const inner = new ModuleDef().make(Config).tagged(Mode, 'test').from().value(new Config('t'));
     const module = new ModuleDef().make(Config).tagged(Repo, 'prod').from().value(new Config('p')).makeSubcontext(Config).from().module(inner);
     expect(module.axes().map(axis => axis.name)).toEqual(['repo', 'mode']);
+  });
+});
+
+describe('markers', () => {
+  const Owner = new Marker<{ team: string }>('owner');
+  const Deprecated = new Marker<boolean>('deprecated');
+
+  it('annotate a binding and are read back by what inspects the module', () => {
+    const module = new ModuleDef()
+      .make(Config).marked(Owner, { team: 'platform' }).marked(Deprecated, true).tagged(Repo, 'prod').from().value(new Config('a'))
+      .make(Service).from().type(Service, [Config]);
+    const [config, service] = module.bindings;
+    expect(config!.marker(Owner)).toEqual({ team: 'platform' });
+    expect(config!.marker(Deprecated)).toBe(true);
+    expect(service!.marker(Owner)).toBeUndefined();
+    expect(service!.markers.size).toBe(0);
+    expect(String(config).replace(/ \(at .*\)$/, '')).toBe('make Config marked owner, deprecated tagged repo:prod <- value');
+    // a marker is itself, not its description
+    expect(config!.marker(new Marker<{ team: string }>('owner'))).toBeUndefined();
+  });
+
+  it('play no part in planning', () => {
+    const plain = new ModuleDef().make(Config).from().value(new Config('a'));
+    const marked = new ModuleDef().make(Config).marked(Deprecated, true).from().value(new Config('a'));
+    expect(injector.plan(marked, [Config]).toString()).toBe(injector.plan(plain, [Config]).toString());
+    expect(() => new ModuleDef().make(Config).marked('owner' as never, 1)).toThrow(/marked\(\.\.\.\) expects a Marker/);
   });
 });
 
@@ -231,6 +257,7 @@ describe('activations', () => {
     expect(String(a.with(Repo.is('dummy')))).toBe('{mode:test, repo:dummy}');
     expect(String(a)).toBe('{mode:test, repo:prod}');
     expect(String(Activation.of())).toBe('{}');
+    expect(String(Activation.of(AxisPoint.of(Repo, 'dummy')))).toBe('{repo:dummy}');
     expect(Object.isFrozen(a)).toBe(true);
   });
 });

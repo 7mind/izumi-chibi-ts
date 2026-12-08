@@ -1,6 +1,7 @@
 import type { ModuleDef } from '../dsl/module.js';
 import type { AxisPoint } from './axis.js';
 import type { DIKey } from './key.js';
+import type { Marker } from './marker.js';
 import { formatOrigin, type Origin } from './origin.js';
 import type { Provider } from './provider.js';
 
@@ -43,8 +44,15 @@ export class Binding {
     readonly subcontext: SubcontextDefinition | undefined,
     /** Where the binding was written. */
     readonly origin: Origin | undefined,
+    /** The annotations of the binding; see {@link Marker}. */
+    readonly markers: ReadonlyMap<Marker<unknown>, unknown>,
   ) {
     Object.freeze(this);
+  }
+
+  /** The value of a marker, or undefined when the binding does not carry it. */
+  marker<T>(marker: Marker<T>): T | undefined {
+    return this.markers.get(marker) as T | undefined;
   }
 
   /** What makes the component, for messages. */
@@ -60,7 +68,8 @@ export class Binding {
 
   toString(): string {
     const verb = this.kind === 'modify' ? 'modify' : this.kind === 'element' ? 'element of' : this.kind === 'set' ? 'set' : 'make';
-    const tags = this.tags.length === 0 ? '' : ` tagged ${this.tags.join(', ')}`;
+    const marked = this.markers.size === 0 ? '' : ` marked ${[...this.markers.keys()].join(', ')}`;
+    const tags = `${marked}${this.tags.length === 0 ? '' : ` tagged ${this.tags.join(', ')}`}`;
     const how = this.kind === 'set' ? '' : ` <- ${this.description}`;
     return `${verb} ${this.key}${tags}${how} (at ${formatOrigin(this.origin)})`;
   }

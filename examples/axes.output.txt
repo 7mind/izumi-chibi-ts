@@ -1,0 +1,14 @@
+postgres + smtp
+in-memory + recording
+distage: cannot plan [App] under {repo:prod}: 1 issue
+  1. conflicting bindings: Mailer
+     path: App -> Mailer
+     candidate: make Mailer <- value (at …)
+     candidate: make Mailer tagged mode:test <- value (at …)
+true
+distage: verification of [App] failed
+  1. missing binding: SmtpHost
+     path: App -> Mailer -> SmtpHost
+     required by: make Mailer <- function(SmtpHost) (at …)
+     under: {mode:live, repo:dummy}; for example {mode:live, repo:dummy}
+true

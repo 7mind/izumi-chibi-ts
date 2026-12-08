@@ -275,6 +275,23 @@ describe('sets', () => {
     expect(injector.produce(module(false), [DIKey.set(Plugin), Weak]).get(DIKey.set(Plugin)).size).toBe(2);
   });
 
+  it('do not hold a weak reference to a component that comes from outside', () => {
+    const weak = new ModuleDef().many(Plugin).from().weak(Plugin).make(String).from().func([Plugin], plugin => plugin.name);
+    // from a parent locator
+    const parent = injector.produce(new ModuleDef().make(Plugin).from().value(new Plugin('outside')), [Plugin]);
+    const child = Injector.inherit(parent).produce(weak, [DIKey.set(Plugin), String]);
+    expect([child.get(String), child.get(DIKey.set(Plugin)).size]).toEqual(['outside', 0]);
+    // in a subcontext, from the module around it
+    const Size = DIKey.token<number>('Size');
+    const inner = weak.make(Size).from().func([DIKey.set(Plugin), String], plugins => plugins.size);
+    const outer = new ModuleDef().make(Plugin).from().value(new Plugin('around')).makeSubcontext(Size).from().module(inner);
+    expect(injector.produce(outer, [DIKey.subcontext(Size)]).get(DIKey.subcontext(Size)).run(size => size)).toBe(0);
+    // and it does when the subcontext binds the key itself
+    const own = inner.make(Plugin).from().value(new Plugin('own'));
+    const bound = new ModuleDef().makeSubcontext(Size).from().module(own);
+    expect(injector.produce(bound, [DIKey.subcontext(Size)]).get(DIKey.subcontext(Size)).run(size => size)).toBe(1);
+  });
+
   it('accept a weak reference to a key that nothing binds', () => {
     const module = new ModuleDef().many(Plugin).from().weak(DIKey.of(Plugin).named('absent'));
     expect(injector.produce(module, [DIKey.set(Plugin)]).get(DIKey.set(Plugin)).size).toBe(0);

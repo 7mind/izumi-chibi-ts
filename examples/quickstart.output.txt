@@ -1,0 +1,13 @@
+distage: verification of [Service] failed
+  1. missing binding: Config
+     path: Service -> Repository -> Config
+     required by: make Repository tagged repo:prod <- resource(Config) (at …)
+     under: {repo:prod}; for example {repo:prod}
+true
+Plan of [Service] under {repo:prod}:
+  1. Config := value
+  2. Repository := resource(Config) [repo:prod]
+  3. Service := class Service(Repository)
+postgres at db.internal/shop
+postgres closed
+memory

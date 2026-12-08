@@ -31,7 +31,7 @@ describe('@Reflected as a legacy decorator', () => {
     }
     const service = injector.produce(base.make(Service).from().type(Service), [Service]).get(Service);
     expect([service.db.name, service.replica.name, service.app, service.plugins.size]).toEqual(['main', 'replica', 'shop', 0]);
-    expect(Functoid.fromClass(Service).dependencies.map(String)).toEqual(['Database', 'Database@replica', 'String@app-name', 'Logger', 'Set<Plugin>']);
+    expect(Functoid.fromConstructor(Service).dependencies.map(String)).toEqual(['Database', 'Database@replica', 'String@app-name', 'Logger', 'Set<Plugin>']);
   });
 
   it('works together with @Id on parameters', () => {
@@ -51,8 +51,8 @@ describe('@Reflected as a legacy decorator', () => {
     class Bare {
       constructor(@Id('replica') readonly db: Database) {}
     }
-    expect(() => Functoid.fromClass(Twice)).toThrow(/parameter 0 is named 'replica' by its description and 'other' by @Id/);
-    expect(() => Functoid.fromClass(Bare as unknown as new () => Bare)).toThrow(/Bare uses @Id and its constructor is not described/);
+    expect(() => Functoid.fromConstructor(Twice)).toThrow(/parameter 0 is named 'replica' by its description and 'other' by @Id/);
+    expect(() => Functoid.fromConstructor(Bare as unknown as new () => Bare)).toThrow(/Bare uses @Id and its constructor is not described/);
     expect(() => Id('')).toThrow(DefinitionError);
     expect(() => Id('x')({}, 'method', 0)).toThrow(/parameters of a constructor only/);
   });
@@ -110,7 +110,7 @@ describe('a class without a description', () => {
       }
     }
     for (const cls of [Inherits, Replaces]) {
-      expect(() => Functoid.fromClass(cls as unknown as new () => Base)).toThrow(/extends Base, whose constructor takes parameters, and does not describe its own/);
+      expect(() => Functoid.fromConstructor(cls as unknown as new () => Base)).toThrow(/extends Base, whose constructor takes parameters, and does not describe its own/);
     }
     // each says what its own constructor takes
     ApplyReflection(Inherits, Database);

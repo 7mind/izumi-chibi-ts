@@ -30,7 +30,9 @@
     "check": "npm run lint && npm test && npm run build",
     "tools": "tsc -p tsconfig.tools.json",
     "record": "npm run tools && node build/tools/tools/record-corpus.js",
-    "prepublishOnly": "npm run check"
+    "prepublishOnly": "npm run check",
+    "docs:embed": "npm run tools && node build/tools/tools/embed-examples.js",
+    "mutants": "npm run tools && node build/tools/tools/mutants.js"
   },
   "repository": {
     "type": "git",

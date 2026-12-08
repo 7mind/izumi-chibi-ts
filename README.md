@@ -1,630 +1,620 @@
-# Chibi Izumi for TypeScript (distage)
+# izumi-chibi-ts
 
-[![CI](https://github.com/7mind/izumi-chibi-ts/actions/workflows/ci.yml/badge.svg)](https://github.com/7mind/izumi-chibi-ts/actions/workflows/ci.yml)
-[![npm version](https://badge.fury.io/js/%40izumi-framework%2Fizumi-chibi-ts.svg)](https://www.npmjs.com/package/@izumi-framework/izumi-chibi-ts)
-[![codecov](https://codecov.io/gh/7mind/izumi-chibi-ts/branch/main/graph/badge.svg)](https://codecov.io/gh/7mind/izumi-chibi-ts)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[distage](https://izumi.7mind.io/distage/), the staged dependency injection of Scala's Izumi
+project, for TypeScript.
 
-A TypeScript re-implementation of some core concepts from Scala's [Izumi Project](https://github.com/7mind/izumi),
-`distage` staged dependency injection library in particular.
+A module says how components are made. An injector first decides which of them are needed and in
+which order (a *plan*), without running anything, and only then executes the plan. Because the plan
+is data, an application can be checked before it starts: for every combination of its
+configuration switches, in a test, without constructing a single component.
 
-The port was done by guiding Claude with partial manual reviews.
+- **Explicit wiring, checked by the compiler.** The keys a constructor or a function needs are
+  listed next to it and checked against its parameters. No reflection metadata, no
+  `reflect-metadata`, no runtime dependency at all.
+- **Axes.** A binding can be tagged with a choice of an axis (`repo:prod`, `repo:dummy`); an
+  activation picks the alternatives. The rule that selects a binding is that of Scala distage,
+  replayed against 107,994 recorded answers of distage-core 1.2.25.
+- **Verification.** `injector.verify` tells whether the roots can be planned under *every*
+  activation, and gives a counterexample when they cannot. It is exact.
+- **Resources.** A component can come with its release. A locator releases what it acquired in
+  the reverse order of the plan, also after a failure half-way.
+- **Synchronous and asynchronous.** `produce` runs in order and refuses promises; `produceAsync`
+  awaits providers and runs independent components at once.
+- **Sets, modifications, subcontexts.** Set bindings with references and weak references,
+  changes to components that other modules define, and parts of the graph that are produced once
+  per request.
+- **Only what is needed.** Nothing is made that the roots do not reach.
 
-At this point the project is not battle-tested. Expect dragons, landmines and varying mileage.
+The siblings of this port are [Gore](https://github.com/7mind/gore) for Go and
+[izumi-chibi-py](https://github.com/7mind/izumi-chibi-py) for Python.
 
-Sibling project: [izumi-chibi-py](https://github.com/7mind/izumi-chibi-py).
-
-## Other DI implementations for TypeScript/JavaScript
-
-This table is completely subjective.
-
-| Library | Non-invasive | Staged DI | Config Axes | Async | Lifecycle | Factory | Type Safety | Set Bindings |
-|---------|--------------|-----------|-------------|-------|-----------|---------|-------------|--------------|
-| **izumi-chibi-ts** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| [InversifyJS](https://github.com/inversify/InversifyJS) | ⚠️ | ❌ | ❌ | ✅ | ⚠️ | ✅ | ✅ | ✅ |
-| [TSyringe](https://github.com/microsoft/tsyringe) | ⚠️ | ❌ | ❌ | ⚠️ | ⚠️ | ✅ | ✅ | ❌ |
-| [TypeDI](https://github.com/typestack/typedi) | ⚠️ | ❌ | ❌ | ⚠️ | ⚠️ | ✅ | ✅ | ⚠️ |
-| [NestJS DI](https://docs.nestjs.com/providers) | ⚠️ | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ | ⚠️ |
-| [Awilix](https://github.com/jeffijoe/awilix) | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | ⚠️ | ❌ |
-| [typed-inject](https://github.com/nicojs/typed-inject) | ✅ | ❌ | ❌ | ⚠️ | ⚠️ | ✅ | ✅ | ❌ |
-| [BottleJS](https://github.com/young-steveo/bottlejs) | ✅ | ❌ | ❌ | ❌ | ⚠️ | ✅ | ❌ | ❌ |
-
-**Legend:** ✅ = Full support | ⚠️ = Partial/limited | ❌ = Not supported
-
-## Features
-
-distage brings the power of distage's staged dependency injection to TypeScript:
-
-- **Fluent DSL** for defining dependency injection modules
-- **Type-safe bindings** using TypeScript's type system
-- **@Reflected decorator** for automatic dependency resolution without duplication
-- **Type-safe factory functions** with parameter type inference
-- **Multiple binding types**: regular, set, weak set, aliases, factory bindings
-- **Axis tagging** for conditional bindings (e.g., dev vs prod implementations)
-- **Named dependencies** using `@Id` decorator
-- **Async support** with parallel execution for independent async factories
-- **Functoid abstraction** for representing dependency constructors
-- **Fail-fast validation** with circular and missing dependency detection
-- **Planner/Producer separation** for build-time analysis and runtime instantiation
-- **Lifecycle management** for resource acquisition and cleanup
-
-## Installation
+## Install
 
 ```bash
 npm install @izumi-framework/izumi-chibi-ts
 ```
 
-Make sure to enable the following in your `tsconfig.json`:
+The package is ESM only, needs Node 22 or later (or another runtime with ES2022), and TypeScript
+5.4 or later for its types. It works with standard decorators and with `experimentalDecorators`;
+decorators are optional.
 
-```json
-{
-  "compilerOptions": {
-    "experimentalDecorators": true
-  }
-}
-```
+## Quick start
 
-## Quick Start
+```ts file=examples/quickstart.ts
+import { Activation, Axis, DIKey, Injector, ModuleDef, Reflected } from '@izumi-framework/izumi-chibi-ts';
 
-```typescript
-import { Injector, ModuleDef, Reflected, Id } from '@izumi-framework/izumi-chibi-ts';
-
-// Define your classes with @Reflected decorator
 class Config {
-  constructor(public readonly env: string) {}
+  constructor(readonly dsn: string) {}
 }
 
-@Reflected(Config)
-class Database {
-  constructor(public readonly config: Config) {}
+// an interface and its key share a name
+interface Repository {
+  describe(): string;
 }
+const Repository = DIKey.token<Repository>('Repository');
 
-@Reflected(Database, String)
-class UserService {
-  constructor(
-    public readonly db: Database,
-    @Id('app-name') public readonly appName: string
-  ) {}
-}
-
-// Define module with bindings
-const module = new ModuleDef()
-  .make(Config).from().value(new Config('production'))
-  .make(Database).from().type(Database)  // @Reflected handles dependencies
-  .make(String).named('app-name').from().value('MyApp')
-  .make(UserService).from().type(UserService);  // @Reflected handles dependencies
-
-// Create injector and produce instances
-const injector = new Injector();
-const userService = injector.produceByType(module, UserService);
-
-console.log(userService.appName); // 'MyApp'
-console.log(userService.db.config.env); // 'production'
-```
-
-## Core Concepts
-
-### @Reflected Decorator - Automatic Dependency Resolution
-
-The `@Reflected` decorator stores constructor parameter types directly on the class, enabling automatic dependency resolution:
-
-```typescript
-import { Reflected, Id } from '@izumi-framework/izumi-chibi-ts';
-
-@Reflected(Database, Config)
-class UserService {
-  constructor(
-    public readonly db: Database,
-    public readonly config: Config
-  ) {}
-}
-
-// TypeScript validates at compile-time that:
-// - The number of types matches the constructor parameter count
-// - The types are in the correct order
-// - The types match the constructor parameter types
-
-const module = new ModuleDef()
-  .make(UserService).from().type(UserService);  // Dependencies auto-detected!
-```
-
-For third-party classes you can't modify, use `ApplyReflection`:
-
-```typescript
-import { ApplyReflection } from '@izumi-framework/izumi-chibi-ts';
-
-// Third-party class you can't modify
-class ThirdPartyService {
-  constructor(db: Database, config: Config) {}
-}
-
-// Add reflection metadata
-ApplyReflection(ThirdPartyService, Database, Config);
-
-// Now it works without .withDeps()
-const module = new ModuleDef()
-  .make(ThirdPartyService).from().type(ThirdPartyService);
-```
-
-### ModuleDef - DSL for Defining Bindings
-
-ModuleDef provides a fluent API for declaring how to create instances:
-
-```typescript
-import { ModuleDef, Functoid } from '@izumi-framework/izumi-chibi-ts';
-
-@Reflected(Config)
-class Logger {
-  constructor(public readonly config: Config) {}
-}
-
-const module = new ModuleDef()
-  // Bind to a value
-  .make(Config).from().value(new Config('production'))
-
-  // Bind to a class (with @Reflected)
-  .make(Database).from().type(PostgresDatabase)
-
-  // Bind using type-safe factory with .func()
-  .make(Logger).from().func(
-    [Config],
-    (config) => new Logger(config)  // Types inferred automatically!
-  )
-
-  // Bind using a pre-built Functoid
-  .make(Logger).from().functoid(
-    Functoid.fromFunction([Config], (config) => new Logger(config))
-  )
-
-  // Create an alias
-  .make(IDatabase).from().alias(PostgresDatabase);
-```
-
-### Type-Safe Factory Functions
-
-The `.func()` method and `Functoid.fromFunction()` provide type-safe factories with automatic type inference:
-
-```typescript
-// Types are specified once, then inferred for parameters
-const module = new ModuleDef()
-  .make(UserService).from().func(
-    [Database, Config],
-    (db, config) => new UserService(db, config)
-    // TypeScript infers: db: Database, config: Config
-  );
-
-// Benefits:
-// - No type duplication
-// - Compile-time validation of parameter count and order
-// - Full type safety without 'as' casts
-```
-
-### Named Bindings with @Id
-
-Use the `@Id` decorator to distinguish multiple bindings of the same type:
-
-```typescript
-import { Id } from '@izumi-framework/izumi-chibi-ts';
-
-@Reflected(Database, Database)
-class Service {
-  constructor(
-    @Id('primary') public readonly primaryDb: Database,
-    @Id('replica') public readonly replicaDb: Database
-  ) {}
-}
-
-const module = new ModuleDef()
-  .make(Database).named('primary').from().value(primaryDb)
-  .make(Database).named('replica').from().value(replicaDb)
-  .make(Service).from().type(Service);  // @Reflected + @Id work together
-```
-
-### Async Support
-
-distage fully supports asynchronous factories with intelligent parallel execution:
-
-```typescript
-@Reflected(DatabaseConfig)
-class Database {
-  constructor(public readonly config: DatabaseConfig) {}
-  connected = false;
-
-  async connect() {
-    this.connected = true;
+class Postgres implements Repository {
+  constructor(readonly config: Config) {}
+  describe(): string {
+    return `postgres at ${this.config.dsn}`;
+  }
+  close(): void {
+    console.log('postgres closed');
   }
 }
 
-const module = new ModuleDef()
-  // Async factory
-  .make(DatabaseConfig).from().func(
-    [],
-    async () => {
-      // Simulate loading config from file
-      const config = await loadConfigFromFile();
-      return config;
-    }
-  )
-  // Another async factory
-  .make(Database).from().func(
-    [DatabaseConfig],
-    async (config) => {
-      const db = new Database(config);
-      await db.connect();
-      return db;
-    }
-  );
-
-// Use produceAsync for async graphs
-const injector = new Injector();
-const locator = await injector.produceAsync(module, [DIKey.of(Database)]);
-const db = locator.get(DIKey.of(Database));
-console.log(db.connected); // true
-```
-
-**Parallel Execution**: Independent async factories are executed in parallel automatically:
-
-```typescript
-const module = new ModuleDef()
-  .make(ServiceA).from().func([], async () => {
-    await delay(100);
-    return new ServiceA();
-  })
-  .make(ServiceB).from().func([], async () => {
-    await delay(100);
-    return new ServiceB();
-  });
-
-// ServiceA and ServiceB will be created in parallel (~100ms total, not ~200ms)
-await injector.produceAsync(module, [DIKey.of(ServiceA), DIKey.of(ServiceB)]);
-```
-
-### Set Bindings
-
-Collect multiple implementations into a set:
-
-```typescript
-interface Plugin {
-  name: string;
-}
-
-@Reflected()
-class AuthPlugin implements Plugin {
-  name = 'auth';
-}
-
-@Reflected()
-class LoggingPlugin implements Plugin {
-  name = 'logging';
-}
-
-@Reflected(Set)
-class PluginManager {
-  constructor(public readonly plugins: Set<Plugin>) {}
-}
-
-const module = new ModuleDef()
-  .many(Plugin).from().type(AuthPlugin)
-  .many(Plugin).from().type(LoggingPlugin)
-  .make(PluginManager).from().type(PluginManager);
-```
-
-### Weak Set Bindings
-
-Weak set elements are only included if their dependencies can be satisfied:
-
-```typescript
-const module = new ModuleDef()
-  .many(Plugin).from().type(CorePlugin)
-  .many(Plugin).makeWeak().from().type(OptionalPlugin); // Only included if deps are available
-```
-
-### Axis Tagging for Conditional Bindings
-
-Select different implementations based on runtime configuration:
-
-```typescript
-import { Axis, AxisPoint, Activation } from '@izumi-framework/izumi-chibi-ts';
-
-const Environment = Axis.of('Environment', ['Dev', 'Prod']);
-
-const module = new ModuleDef()
-  .make(Database)
-    .tagged(Environment, 'Dev')
-    .from().type(InMemoryDatabase)
-  .make(Database)
-    .tagged(Environment, 'Prod')
-    .from().type(PostgresDatabase)
-  .make(UserService).from().type(UserService);
-
-// Use dev database
-const devActivation = Activation.of(AxisPoint.of(Environment, 'Dev'));
-const devService = injector.produceByType(module, UserService, {
-  activation: devActivation
-});
-
-// Use prod database
-const prodActivation = Activation.of(AxisPoint.of(Environment, 'Prod'));
-const prodService = injector.produceByType(module, UserService, {
-  activation: prodActivation
-});
-```
-
-### Lifecycle Management
-
-Manage resources with automatic cleanup:
-
-```typescript
-import { Lifecycle } from '@izumi-framework/izumi-chibi-ts';
-
-class DatabaseConnection {
-  async connect() { /* ... */ }
-  async disconnect() { /* ... */ }
-}
-
-const dbLifecycle = Lifecycle.make(
-  async () => {
-    const conn = new DatabaseConnection();
-    await conn.connect();
-    return conn;
-  },
-  async (conn) => {
-    await conn.disconnect();
+class InMemory implements Repository {
+  describe(): string {
+    return 'memory';
   }
-);
-
-// Use the resource and automatically clean it up
-await dbLifecycle.use(async (db) => {
-  // Use database
-  return await db.query('SELECT * FROM users');
-});
-// Database is automatically disconnected here, even if an error occurred
-```
-
-### Functoid - Dependency Constructors
-
-Functoid represents a function with its dependencies:
-
-```typescript
-import { Functoid } from '@izumi-framework/izumi-chibi-ts';
-
-// Type-safe factory with inference
-const functoid1 = Functoid.fromFunction(
-  [Database, Config],
-  (db, config) => new Service(db, config)
-  // Types inferred: db: Database, config: Config
-);
-
-// From constructor (with @Reflected)
-const functoid2 = Functoid.fromConstructor(MyService);
-
-// Constant value
-const functoid3 = Functoid.constant('my-value');
-
-// Manual type specification (when needed)
-const functoid4 = Functoid.fromFunctionUnsafe(
-  (db, config) => new Service(db, config)
-).withTypes([Database, Config]);
-```
-
-### Planner and Producer
-
-distage separates planning (building the dependency graph) from production (instantiating):
-
-```typescript
-const injector = new Injector();
-
-// Plan phase: analyze dependencies, detect errors
-const plan = injector.plan(module, [DIKey.of(UserService)]);
-console.log(plan.toString()); // View execution plan
-
-// Produce phase: create instances
-const locator = injector.produceFromPlan(plan);
-const service = locator.get(DIKey.of(UserService));
-
-// Or async
-const locator2 = await injector.produceFromPlanAsync(plan);
-```
-
-### Locator - Instance Container
-
-The Locator provides access to created instances:
-
-```typescript
-const locator = injector.produce(module, [DIKey.of(UserService)]);
-
-// Get by DIKey
-const service = locator.get(DIKey.of(UserService));
-
-// Get set
-const plugins = locator.getSet(DIKey.set(Plugin));
-
-// Try to get (returns undefined if not found)
-const optional = locator.find(DIKey.of(OptionalService));
-
-// Check if exists
-if (locator.has(DIKey.of(Cache))) {
-  // ...
 }
-```
 
-## Error Detection
-
-distage detects common dependency injection errors at planning time:
-
-### Missing Dependencies
-
-```typescript
+@Reflected(Repository) // checked against the constructor by the compiler
 class Service {
-  constructor(public readonly missing: MissingDep) {}
+  constructor(readonly repository: Repository) {}
 }
 
-const module = new ModuleDef()
-  .make(Service).withDeps([MissingDep]).from().type(Service);
-  // MissingDep is not bound
+const Repo = Axis.of('repo', ['prod', 'dummy']);
+
+const app = new ModuleDef()
+  .make(Repository).tagged(Repo, 'prod').from().resource([Config], config => new Postgres(config), postgres => postgres.close())
+  .make(Repository).tagged(Repo, 'dummy').from().type(InMemory)
+  .make(Service).from().type(Service);
 
 const injector = new Injector();
-// Throws: MissingDependencyError
-injector.produceByType(module, Service);
+
+// Every activation, without constructing anything: Config is missing under repo:prod.
+console.log(injector.verify(app, [Service]).toString());
+
+// `app` is a value: this is a new module
+const fixed = app.make(Config).from().value(new Config('db.internal/shop'));
+console.log(injector.verify(fixed, [Service]).ok);
+
+// what will be made, and in which order
+const prod = { activation: Activation.of(Repo.is('prod')) };
+console.log(injector.plan(fixed, [Service], prod).toString());
+
+// plan, produce, use, release in the reverse order
+await injector.runAsync(fixed, [Service], service => console.log(service.repository.describe()), prod);
+injector.run(fixed, [Service], service => console.log(service.repository.describe()), { activation: Activation.of(Repo.is('dummy')) });
 ```
 
-### Circular Dependencies
+It prints:
 
-```typescript
-@Reflected(B)
-class A {
-  constructor(public readonly b: B) {}
+```text output=examples/quickstart.output.txt
+distage: verification of [Service] failed
+  1. missing binding: Config
+     path: Service -> Repository -> Config
+     required by: make Repository tagged repo:prod <- resource(Config) (at …)
+     under: {repo:prod}; for example {repo:prod}
+true
+Plan of [Service] under {repo:prod}:
+  1. Config := value
+  2. Repository := resource(Config) [repo:prod]
+  3. Service := class Service(Repository)
+postgres at db.internal/shop
+postgres closed
+memory
+```
+
+## Keys
+
+A key identifies a component: a class or a token, an optional name, and whether it is the component
+itself, the set of such components, or a subcontext.
+
+| Key | Component |
+| --- | --- |
+| `Database` or `DIKey.of(Database)` | the instance of the class |
+| `DIKey.of(Database).named('replica')` | another instance, told apart by its name |
+| `DIKey.token<Logger>('Logger')` | a component of a type that has no class, such as an interface |
+| `DIKey.of(String).named('dsn')` | a `string`; likewise `Number`, `Boolean`, `BigInt` |
+| `DIKey.set(Plugin)` | the `Set<Plugin>` of everything added with `many(Plugin)` |
+| `DIKey.subcontext(Handler)` | the `Subcontext<Handler>` bound with `makeSubcontext(Handler)` |
+
+Wherever a key is expected, a class can be given. Keys are compared by the class or token object
+itself, never by its name: two classes that are both called `Service` are two keys, and every call
+of `DIKey.token` makes a new key.
+
+## Bindings
+
+```ts file=examples/bindings.ts
+import { ApplyReflection, DIKey, Functoid, Injector, Lifecycle, ModuleDef, Reflected } from '@izumi-framework/izumi-chibi-ts';
+
+class Config {
+  constructor(readonly dsn: string, readonly poolSize: number) {}
 }
 
-@Reflected(A)
-class B {
-  constructor(public readonly a: A) {}
+class Pool {
+  constructor(readonly config: Config) {}
+  close(): void {
+    console.log('pool closed');
+  }
+}
+
+// a class of another package cannot be decorated: describe its constructor from outside
+class Clock {
+  constructor(readonly zone: string) {}
+}
+ApplyReflection(Clock, DIKey.of(String).named('zone'));
+
+interface Greeter {
+  greet(name: string): string;
+}
+const Greeter = DIKey.token<Greeter>('Greeter');
+
+@Reflected(Pool, Clock, Greeter)
+class Report {
+  constructor(readonly pool: Pool, readonly clock: Clock, readonly greeter: Greeter) {}
 }
 
 const module = new ModuleDef()
-  .make(A).from().type(A)
-  .make(B).from().type(B);
+  // a value that exists already; a name tells two keys of one type apart
+  .make(Config).from().value(new Config('db.internal/shop', 4))
+  .make(String).named('zone').from().value('UTC')
+  // a class whose constructor is described
+  .make(Clock).from().type(Clock)
+  // a class with the keys of its constructor given here
+  .make(Pool).named('plain').from().type(Pool, [Config])
+  // a function of other components
+  .make(Greeter).from().func([DIKey.of(String).named('zone')], zone => ({ greet: name => `hello ${name} (${zone})` }))
+  // a component that must be released, and a second way to say the same
+  .make(Pool).from().resource([Config], config => new Pool(config), pool => pool.close())
+  .make(Pool).named('managed').from().lifecycle([Config], config => Lifecycle.make(() => new Pool(config), pool => pool.close()))
+  // another key for the same instance
+  .make(Pool).named('alias').from().alias(Pool)
+  // a functoid: a function with the keys of its parameters, as a value
+  .make(Number).named('pool-size').from().functoid(Functoid.fromFunction([Config], config => config.poolSize))
+  .make(Report).from().type(Report);
 
-// Throws: CircularDependencyError
-injector.produceByType(module, A);
+const locator = new Injector().produce(module, [Report, DIKey.of(Pool).named('alias'), DIKey.of(Number).named('pool-size')]);
+const report = locator.get(Report);
+console.log(report.greeter.greet('world'));
+console.log(report.pool === locator.get(DIKey.of(Pool).named('alias')));
+console.log(locator.get(DIKey.of(Number).named('pool-size')));
+// only what the roots need was made
+console.log(locator.keys().map(String).join(', '));
+locator.closeSync();
 ```
 
-### Conflicting Bindings
+```text output=examples/bindings.output.txt
+hello world (UTC)
+true
+4
+Config, String@zone, Clock, Greeter, Pool, Pool@alias, Number@pool-size, Report
+pool closed
+```
 
-```typescript
+A module is an immutable value. Every step of the DSL returns a new module and leaves its receiver
+as it was, so a module can be shared, extended for a test and combined without surprises:
+
+- `a.append(b, c)` has the definitions of all three; a definition that arrives twice is there once.
+- `a.overriddenBy(b)`: where `b` makes a key, every definition of that key in `a` is dropped, with
+  all its tagged alternatives. Set elements and modifications are added, not replaced.
+
+Mistakes that a definition shows by itself throw a `DefinitionError` where it is written: a class
+whose constructor takes parameters and is not described, a function with more parameters than
+keys, two choices of one axis. Each binding remembers the file and line where it was written, and
+every later message says it.
+
+### Describing a constructor
+
+A class is bound with `.from().type(Class)`. The keys of its constructor parameters come from one
+of three places, all checked against the constructor by the compiler:
+
+- `@Reflected(A, DIKey.of(B).named('x'), DIKey.set(P))` on the class, as a standard decorator or a
+  legacy one;
+- `ApplyReflection(Class, A, B)` for a class that cannot be decorated;
+- the binding itself: `.from().type(Class, [A, B])`.
+
+Projects on legacy decorators can name a parameter with `@Id('name')` instead of naming the key in
+`@Reflected`. A class without a description is accepted only if neither its constructor nor that
+of an ancestor takes parameters; otherwise it is refused rather than constructed with `undefined`.
+
+## Axes and activations
+
+An axis is a dimension along which an application varies; a binding can be tagged with a choice
+of an axis; an activation says which choices are in effect.
+
+```ts file=examples/axes.ts
+import { Activation, Axis, DIKey, Injector, ModuleDef, PlanningError } from '@izumi-framework/izumi-chibi-ts';
+
+const Repo = Axis.of('repo', ['prod', 'dummy']);
+const Mode = Axis.of('mode', ['live', 'test']);
+
+const Repository = DIKey.token<string>('Repository');
+const Mailer = DIKey.token<string>('Mailer');
+const App = DIKey.token<string>('App');
+
 const module = new ModuleDef()
-  .make(Service).tagged(Env, 'Prod').from().type(ServiceA)
-  .make(Service).tagged(Env, 'Prod').from().type(ServiceB); // Same specificity!
+  .make(Repository).tagged(Repo, 'prod').from().value('postgres')
+  .make(Repository).tagged(Repo, 'dummy').from().value('in-memory')
+  .make(Mailer).from().value('smtp') // the default
+  .make(Mailer).tagged(Mode, 'test').from().value('recording') // more specific
+  .make(App).from().func([Repository, Mailer], (repository, mailer) => `${repository} + ${mailer}`);
 
-// Throws: ConflictingBindingsError
-injector.produceByType(module, Service, {
-  activation: Activation.of(AxisPoint.of(Env, 'Prod'))
-});
+const injector = new Injector();
+const app = (...points: Parameters<typeof Activation.of>): string => injector.run(module, [App], value => value, { activation: Activation.of(...points) });
+
+console.log(app(Repo.is('prod'), Mode.is('live')));
+console.log(app(Repo.is('dummy'), Mode.is('test')));
+
+// While `mode` has no choice, nothing decides between the default and the tagged mailer.
+try {
+  app(Repo.is('prod'));
+} catch (error) {
+  console.log((error as PlanningError).message);
+}
+
+// Every complete activation plans, so verification passes ...
+console.log(injector.verify(module, [App]).ok);
+
+// ... until a binding needs something that only one choice provides.
+const Smtp = DIKey.token<string>('SmtpHost');
+const strict = module.overriddenBy(new ModuleDef()
+  .make(Mailer).from().func([Smtp], host => `smtp via ${host}`)
+  .make(Mailer).tagged(Mode, 'test').from().value('recording')
+  .make(Smtp).tagged(Repo, 'prod').from().value('mail.internal'));
+console.log(injector.verify(strict, [App]).toString());
+
+// The combination that fails never occurs in practice: say so.
+console.log(injector.verify(strict, [App], { exclude: [Activation.of(Repo.is('dummy'), Mode.is('live'))] }).ok);
+
+// In a test: throws a VerificationError with the same text when something is wrong.
+injector.verify(module, [App]).orThrow();
 ```
 
-## Module Composition
-
-Combine and override modules:
-
-```typescript
-const baseModule = new ModuleDef()
-  .make(Database).from().type(PostgresDatabase)
-  .make(Cache).from().type(RedisCache);
-
-const testModule = new ModuleDef()
-  .make(Database).from().type(InMemoryDatabase);
-
-// Merge modules (both bindings kept, testModule takes precedence for conflicts)
-const combined = baseModule.append(testModule);
+```text output=examples/axes.output.txt
+postgres + smtp
+in-memory + recording
+distage: cannot plan [App] under {repo:prod}: 1 issue
+  1. conflicting bindings: Mailer
+     path: App -> Mailer
+     candidate: make Mailer <- value (at …)
+     candidate: make Mailer tagged mode:test <- value (at …)
+true
+distage: verification of [App] failed
+  1. missing binding: SmtpHost
+     path: App -> Mailer -> SmtpHost
+     required by: make Mailer <- function(SmtpHost) (at …)
+     under: {mode:live, repo:dummy}; for example {mode:live, repo:dummy}
+true
 ```
 
-## API Reference
+For each key that the roots reach:
 
-### Injector Methods
+1. Bindings tagged with another choice of an axis that the activation sets are dropped.
+2. If none is left, the key is unbound: a planning error, unless a parent locator has it.
+3. If one is left, it is selected, even if one of its axes has no choice.
+4. If several are left, one is selected only if its tags include the tags of every other one and
+   all its axes have a choice. Otherwise planning fails with a conflict: a default does not win
+   against a tagged alternative while the axis is open, and two tags do not beat one tag on
+   another axis.
 
-```typescript
-// Synchronous
-injector.produce(module, roots, options?)
-injector.produceByType(module, type, options?)
-injector.produceOne(module, key, options?)
+A set element or a modification applies when all its tags are selected; if one of its axes has no
+choice, planning fails. [docs/activation-semantics.md](docs/activation-semantics.md) is the
+specification, with the differences from Scala distage.
 
-// Asynchronous
-await injector.produceAsync(module, roots, options?)
-await injector.produceByTypeAsync(module, type, options?)
-await injector.produceOneAsync(module, key, options?)
+## Planning
+
+`injector.plan(module, roots, { activation })` returns a `Plan` and runs nothing. A plan lists its
+steps in an order of execution, prints itself (`toString()`), renders to Graphviz (`toDot()`) and
+can be executed any number of times.
+
+When the roots cannot be planned, the `PlanningError` lists *every* defect, each with the path
+from a root and the definitions involved:
+
+```text
+distage: cannot plan [Service] under {}: 2 issues
+  1. missing binding: Config
+     path: Service -> Repository -> Config
+     required by: make Repository tagged repo:prod <- resource(Config) (at src/app.ts:31:57)
+  2. conflicting bindings: Mailer
+     path: Service -> Mailer
+     candidate: make Mailer <- class SmtpMailer (at src/app.ts:33:27)
+     candidate: make Mailer tagged mode:test <- class RecordingMailer (at src/app.ts:34:47)
 ```
 
-### ModuleDef Binding Methods
+The kinds of defects are a missing binding, conflicting bindings, an unset axis of a set element
+or modification, a modification without a binding, and a dependency cycle. Cycles are errors:
+there are no proxies.
 
-```typescript
-.make(Type)              // Start a binding
-  .named(id)             // Add a name/ID
-  .tagged(axis, value)   // Add axis tag
-  .from()
-    .type(Impl)          // Bind to class
-    .value(instance)     // Bind to value
-    .func(types, fn)     // Bind to type-safe factory
-    .functoid(functoid)  // Bind to Functoid
-    .alias(Target)       // Bind to alias
+## Producing and releasing
 
-.many(Type)              // Start a set binding
-  .makeWeak()            // Make it weak
-  .from()
-    .type(Impl)          // Add implementation to set
+| | |
+| --- | --- |
+| `injector.produce(module, roots, options)` | plans and executes; returns a `Locator` that the caller closes |
+| `injector.produce(plan)` | executes a plan made earlier |
+| `injector.produceAsync(...)` | the same for plans with asynchronous providers |
+| `injector.run(module, [A, B], (a, b) => ..., options)` | plans, produces, calls the function, releases everything, returns the result |
+| `injector.runAsync(...)` | the same; awaits providers, the function and the releases |
+
+A locator gives components by key (`get`, `find`, `has`, `keys`) and owns them:
+`await locator.close()` releases what was acquired in the reverse order of the plan and runs every
+release even if some fail; the `ReleaseError` lists the failures. `closeSync()` does the same for
+locators whose releases are all synchronous.
+
+```ts file=examples/async.ts
+import { DIKey, Injector, ModuleDef, ProvisioningError } from '@izumi-framework/izumi-chibi-ts';
+
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+const Users = DIKey.token<string>('Users');
+const Orders = DIKey.token<string>('Orders');
+const Report = DIKey.token<string>('Report');
+
+const connect = (name: string, ms: number) => async (): Promise<string> => {
+  console.log(`connecting to ${name}`);
+  await sleep(ms);
+  console.log(`connected to ${name}`);
+  return name;
+};
+const disconnect = async (name: string): Promise<void> => {
+  console.log(`disconnected from ${name}`);
+};
+
+const module = new ModuleDef()
+  .make(Users).from().resource([], connect('users', 20), disconnect)
+  .make(Orders).from().resource([], connect('orders', 10), disconnect)
+  .make(Report).from().func([Users, Orders], async (users, orders) => `report over ${users} and ${orders}`);
+
+const injector = new Injector();
+
+// Users and Orders do not depend on each other: they are connected at once.
+// Releases run in the reverse order of the plan, whichever connection was ready first.
+console.log(await injector.runAsync(module, [Report], report => report));
+
+// a provider that fails: what was acquired is released, and the error says what failed
+const broken = module.overriddenBy(new ModuleDef().make(Report).from().func([Users], async (): Promise<string> => {
+  throw new Error('no data');
+}));
+try {
+  await injector.produceAsync(broken, [Report]);
+} catch (error) {
+  if (error instanceof ProvisioningError) {
+    console.log(error.failures.map(failure => `${failure.key}: ${(failure.cause as Error).message}`).join('; '));
+  }
+}
+
+// the synchronous executor refuses a provider that returns a promise instead of storing the promise
+try {
+  injector.produce(module, [Users]);
+} catch (error) {
+  console.log(String((error as ProvisioningError).cause));
+}
 ```
+
+```text output=examples/async.output.txt
+connecting to users
+connecting to orders
+connected to orders
+connected to users
+disconnected from orders
+disconnected from users
+report over users and orders
+connecting to users
+connected to users
+disconnected from users
+Report: no data
+connecting to users
+DistageError: the provider of Users returned a promise: use produceAsync or runAsync
+connected to users
+disconnected from users
+```
+
+When a provider fails, nothing new is started, what is still running is awaited, everything that
+was acquired is released, and the `ProvisioningError` lists every failure with its key and
+binding, and the releases that failed in turn.
+
+## Sets and modifications
+
+```ts file=examples/sets.ts
+import { DIKey, Injector, ModuleDef } from '@izumi-framework/izumi-chibi-ts';
+
+abstract class Plugin {
+  abstract readonly name: string;
+}
+class Metrics extends Plugin {
+  readonly name = 'metrics';
+}
+class Tracing extends Plugin {
+  readonly name = 'tracing';
+}
+class Audit extends Plugin {
+  readonly name = 'audit';
+}
+
+const Banner = DIKey.token<string>('Banner');
+
+const core = new ModuleDef()
+  // every `many` adds one element; the order of definition is the order in the set
+  .many(Plugin).from().type(Metrics)
+  // the component of a key as an element: the set and the key share one instance
+  .make(Tracing).from().type(Tracing)
+  .many(Plugin).from().ref(Tracing)
+  // a weak reference: an element only if something else needs the key
+  .make(Audit).from().type(Audit)
+  .many(Plugin).from().weak(Audit)
+  .make(Banner).from().func([DIKey.set(Plugin)], plugins => `plugins: ${[...plugins].map(plugin => plugin.name).join(', ')}`);
+
+// modules are values: another module adds to the set and changes the banner
+const extras = new ModuleDef()
+  .many(Plugin).from().value({ name: 'extra' })
+  .modify(Banner).by([], banner => banner.toUpperCase());
+
+const injector = new Injector();
+console.log(injector.produce(core, [Banner]).get(Banner));
+// Audit is needed as a root here, so the weak reference is a member
+console.log(injector.produce(core, [Banner, Audit]).get(Banner));
+console.log(injector.produce(core.append(extras), [Banner]).get(Banner));
+
+// a set that may be empty is declared
+abstract class Hook {}
+const hooks = new ModuleDef().many(Hook).declare();
+console.log(injector.produce(hooks, [DIKey.set(Hook)]).get(DIKey.set(Hook)).size);
+```
+
+```text output=examples/sets.output.txt
+plugins: metrics, tracing
+plugins: metrics, tracing, audit
+PLUGINS: METRICS, TRACING, EXTRA
+0
+```
+
+## Subcontexts
+
+A subcontext is a part of the graph that is produced, used and released many times, for example
+once per request. It is planned and verified together with the module that binds it.
+
+```ts file=examples/subcontext.ts
+import { DIKey, Injector, ModuleDef, Reflected } from '@izumi-framework/izumi-chibi-ts';
+
+class Database {
+  query(sql: string): string {
+    return `result of ${sql}`;
+  }
+}
+
+class Request {
+  constructor(readonly id: number, readonly sql: string) {}
+}
+
+@Reflected(Database, Request)
+class Transaction {
+  constructor(readonly database: Database, readonly request: Request) {
+    console.log(`begin ${request.id}`);
+  }
+  run(): string {
+    return this.database.query(this.request.sql);
+  }
+  commit(): void {
+    console.log(`commit ${this.request.id}`);
+  }
+}
+
+@Reflected(Transaction)
+class Handler {
+  constructor(readonly transaction: Transaction) {}
+  handle(): string {
+    return this.transaction.run();
+  }
+}
+
+// what one request needs; Request itself comes with every run
+const perRequest = new ModuleDef()
+  .make(Transaction).from().resource([Database, Request], (database, request) => new Transaction(database, request), transaction => transaction.commit())
+  .make(Handler).from().type(Handler);
+
+const app = new ModuleDef()
+  .make(Database).from().type(Database)
+  .makeSubcontext(Handler).localDependency(Request).from().module(perRequest);
+
+const injector = new Injector();
+// the plan covers the runs of the subcontext: a mistake in `perRequest` fails here, not per request
+console.log(injector.plan(app, [DIKey.subcontext(Handler)]).toString());
+
+const locator = injector.produce(app, [DIKey.subcontext(Handler)]);
+const handlers = locator.get(DIKey.subcontext(Handler));
+for (const request of [new Request(1, 'select 1'), new Request(2, 'select 2')]) {
+  console.log(handlers.provide(Request, request).run(handler => handler.handle()));
+}
+locator.closeSync();
+```
+
+```text output=examples/subcontext.output.txt
+Plan of [Subcontext<Handler>] under {}:
+  1. Database := class Database
+  2. Subcontext<Handler> := subcontext
+     1. import Database
+     2. local Request
+     3. Transaction := resource(Database, Request)
+     4. Handler := class Handler(Transaction)
+begin 1
+commit 1
+result of select 1
+begin 2
+commit 2
+result of select 2
+```
+
+What the module of a subcontext does not bind is taken from the module around it. The keys named
+with `localDependency` are supplied with every run through `provide`. `runAsync` is `run` for
+subcontexts with asynchronous providers, functions or releases.
+
+## Verification
+
+`injector.verify(module, roots, options)` examines every complete activation of the axes that the
+module uses, without enumerating them, and reports exactly the defects that planning would report
+under some of them, each with an activation that shows it. The example under
+[Axes and activations](#axes-and-activations) uses it.
+
+- `exclude` lists combinations of choices that never occur together; an activation that has all
+  the choices of one of them is not examined.
+- The result also lists the bindings that no activation selects, such as a default beside
+  alternatives for every choice. They make the result not ok unless `allowUnused: true`.
+- A search that ran out of its `budget` is `incomplete` and not ok: it says nothing about what it
+  did not examine.
+- `result.orThrow()` throws a `VerificationError` unless the result is ok: one line in a test
+  checks the wiring of an application for all its configurations.
+
+## Parent locators
+
+`Injector.inherit(locator)` makes the components of a locator available to everything the injector
+plans: a key that the module does not bind is taken from the parent, and a key that neither has is
+a planning error. The child locators must be closed before the parent.
+
+## Differences from Scala distage
+
+- An unbound key is a planning error unless a parent locator has it; upstream plans an import.
+- A set element or modification on an axis without a choice fails planning only if its key is
+  reached; upstream checks the whole module.
+- Dependency cycles are errors; there are no proxies and no by-name parameters.
+- The choices of an axis are declared with the axis, not inferred from the tags in a module.
+- Modifications apply in the order of their definition.
+- Verification is exact; the upstream `PlanVerifier` is an approximation in both directions.
+- Not included: automatic sets, `Roots.Everything`, configuration, plugins, the test kit.
+
+[docs/design-decisions.md](docs/design-decisions.md) gives the reasons, and
+[docs/upstream-reference.md](docs/upstream-reference.md) says which upstream sources each part
+follows.
+
+## Coming from 0.0.7
+
+Version 0.1.0 replaces the implementation. The words of the DSL are the same; several things
+around them changed, and some were removed. [docs/migration.md](docs/migration.md) lists every
+change with its replacement.
 
 ## Development
 
-### Setup
-
 ```bash
-# Enter Nix environment
-nix develop
-
-# Install dependencies
-npm install
-
-# Build
-npm run build
-
-# Run tests
-npm test
-
-# Watch mode
-npm run test:watch
-
-# Coverage
-npm run test:coverage
+npm ci
+npm run check        # type check, tests, build
+npm run mutants      # the tests must notice a fixed list of deliberate defects
 ```
 
-## Architecture
+`nix develop` provides Node. The conformance corpora under `tests/conformance/corpus` are recorded
+from the Scala implementation; see the README there. [docs/architecture.md](docs/architecture.md)
+describes the layout of the sources.
 
-distage follows distage's architecture:
+## Licence
 
-1. **ModuleDef**: DSL for declaring bindings
-2. **Planner**: Analyzes modules and creates execution plans
-   - Resolves which bindings to use based on activation
-   - Detects circular and missing dependencies
-   - Produces topologically sorted plan
-3. **Producer**: Executes plans to create instances
-   - Creates instances in dependency order
-   - Manages singleton semantics
-   - Supports parallel async execution
-4. **Locator**: Provides access to created instances
-5. **Injector**: Main entry point that coordinates everything
-
-## Comparison with distage
-
-distage implements the core concepts of distage with TypeScript-specific adaptations:
-
-**Similarities:**
-- Staged DI with Planner/Producer separation
-- Fluent ModuleDef DSL
-- Axis tagging for conditional bindings
-- Set bindings for plugin architectures
-- Functoid abstraction
-- Named dependencies
-- Lifecycle management
-
-**Differences:**
-- Uses `@Reflected` decorator for automatic dependency resolution
-- Uses `@Id` decorator instead of Scala's type tags
-- Type-safe factory functions with parameter type inference
-- Async support with parallel execution
-- Simplified lifecycle management
-- No trait auto-implementation (TypeScript limitation)
-
-**Improvements over manual DI:**
-- No type duplication with `@Reflected` and `.func()`
-- Compile-time validation of dependency types and counts
-- Automatic parallel execution for async factories
-- Early error detection at planning time
-
-## Inspired By
-
-- [distage](https://izumi.7mind.io/distage/) - Scala's staged dependency injection
-- [izumi-chibi-py](https://github.com/7mind/izumi-chibi-py) - Python port of distage
-
-## License
-
-MIT
+MIT. See [LICENSE](LICENSE).

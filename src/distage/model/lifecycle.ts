@@ -48,6 +48,25 @@ export class Lifecycle<out T> {
     return new Lifecycle(() => ({ value, release: undefined }));
   }
 
+  /**
+   * Acquires the value, passes it to the function, waits for the result and releases the value,
+   * whatever the function does. If the function and the release both fail, the error of the
+   * function is thrown.
+   */
+  async use<R>(fn: (value: T) => R): Promise<Awaited<R>> {
+    const acquired = await this.acquire();
+    let result: Awaited<R>;
+    try {
+      result = await fn(acquired.value);
+    } catch (error) {
+      return releaseAndRethrow(acquired.release, error);
+    }
+    if (acquired.release !== undefined) {
+      await acquired.release();
+    }
+    return result;
+  }
+
   /** The lifecycle of a derived value. Releasing it releases the original. */
   map<U>(fn: (value: T) => U): Lifecycle<U> {
     return new Lifecycle(() =>

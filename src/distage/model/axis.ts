@@ -52,14 +52,19 @@ export class Axis<out C extends string = string> {
   }
 }
 
-/** One choice of one axis, such as `repo:prod`. Made with {@link Axis.is}. */
+/** One choice of one axis, such as `repo:prod`. */
 export class AxisPoint {
-  /** @internal use {@link Axis.is} */
+  /** @internal use {@link Axis.is} or {@link AxisPoint.of} */
   constructor(
     readonly axis: Axis,
     readonly choice: string,
   ) {
     Object.freeze(this);
+  }
+
+  /** The point of an axis at one of its choices: `AxisPoint.of(Repo, 'prod')` is `Repo.is('prod')`. */
+  static of<C extends string>(axis: Axis<C>, choice: NoInfer<C>): AxisPoint {
+    return axis.is(choice);
   }
 
   toString(): string {
@@ -97,12 +102,12 @@ export class Activation {
     Object.freeze(this);
   }
 
-  static of(...points: readonly AxisPoint[]): Activation {
+  static of(...points: AxisPoint[]): Activation {
     return points.length === 0 ? Activation.empty : new Activation(normalisePoints(points, 'activation'));
   }
 
   /** The activation with these choices added; a choice of an axis that already has one replaces it. */
-  with(...points: readonly AxisPoint[]): Activation {
+  with(...points: AxisPoint[]): Activation {
     const replaced = new Set(normalisePoints(points, 'activation').map(point => point.axis.name));
     return Activation.of(...this.points.filter(point => !replaced.has(point.axis.name)), ...points);
   }

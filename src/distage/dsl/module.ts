@@ -4,6 +4,7 @@ import { DefinitionError } from '../model/errors.js';
 import { Functoid } from '../model/functoid.js';
 import { type AnyKey, DIKey, type KeyLike, type TypeOf, type TypesOf } from '../model/key.js';
 import type { Lifecycle } from '../model/lifecycle.js';
+import { Marker } from '../model/marker.js';
 import { captureOrigin } from '../model/origin.js';
 import { type Provider, functionProvider, referenceProvider } from '../model/provider.js';
 
@@ -33,7 +34,10 @@ interface Draft {
   readonly module: ModuleDef;
   readonly key: DIKey<unknown>;
   readonly tags: readonly AxisPoint[];
+  readonly markers: ReadonlyMap<Marker<unknown>, unknown>;
 }
+
+const NO_MARKERS: ReadonlyMap<Marker<unknown>, unknown> = new Map();
 
 function tagged(draft: Draft, args: readonly unknown[]): Draft {
   return { ...draft, tags: normalisePoints([...draft.tags, ...pointsOf(args, `tags of ${draft.key}`)], `tags of ${draft.key}`) };
@@ -41,7 +45,7 @@ function tagged(draft: Draft, args: readonly unknown[]): Draft {
 
 /** `entry` is the function of the DSL that the user called: the binding was written where it was called. */
 function bind(draft: Draft, kind: BindingKind, provider: Provider | undefined, weak: DIKey<unknown> | undefined, subcontext: SubcontextDefinition | undefined, entry: Function): ModuleDef {
-  return new ModuleDef([...draft.module.bindings, new Binding(kind, draft.key, draft.tags, provider, weak, subcontext, captureOrigin(entry))]);
+  return new ModuleDef([...draft.module.bindings, new Binding(kind, draft.key, draft.tags, provider, weak, subcontext, captureOrigin(entry), draft.markers)]);
 }
 
 /** The ways to make a component of type T that are common to single components and set elements. */
@@ -53,7 +57,7 @@ abstract class FromDsl<T> {
 
   /** A value that exists already. */
   value(value: T): ModuleDef {
-    return this.add(Functoid.pure(value).provider, this.value);
+    return this.add(Functoid.constant(value).provider, this.value);
   }
 
   /** A class whose constructor is described with `@Reflected` or `ApplyReflection`, or takes no parameters. */
@@ -61,7 +65,7 @@ abstract class FromDsl<T> {
   /** A class with the keys of its constructor parameters. */
   type<C extends new (...args: never[]) => T, const Deps extends readonly AnyKey[]>(impl: C & (new (...args: TypesOf<Deps>) => T), deps: Deps): ModuleDef;
   type(impl: new (...args: never[]) => T, deps?: readonly AnyKey[]): ModuleDef {
-    return this.add((deps === undefined ? Functoid.fromClass(impl) : Functoid.fromClass(impl as new () => T, deps as [])).provider, this.type);
+    return this.add((deps === undefined ? Functoid.fromConstructor(impl) : Functoid.fromConstructor(impl as new () => T, deps as [])).provider, this.type);
   }
 
   /** A function of the components of the keys. It may return a promise; the module then needs `produceAsync`. */
@@ -109,9 +113,17 @@ export class MakeDsl<T> {
 
   /** The binding applies only under these choices. */
   tagged<C extends string>(axis: Axis<C>, choice: NoInfer<C>): MakeDsl<T>;
-  tagged(...points: readonly AxisPoint[]): MakeDsl<T>;
+  tagged(...points: AxisPoint[]): MakeDsl<T>;
   tagged(...args: readonly unknown[]): MakeDsl<T> {
     return new MakeDsl(tagged(this.draft, args));
+  }
+
+  /** Annotates the binding. Planning ignores markers; see {@link Marker}. */
+  marked<M>(marker: Marker<M>, value: M): MakeDsl<T> {
+    if (!(marker instanceof Marker)) {
+      fail(`${this.draft.key}: marked(...) expects a Marker`, this.marked);
+    }
+    return new MakeDsl({ ...this.draft, markers: new Map([...this.draft.markers, [marker, value]]) });
   }
 
   from(): MakeFrom<T> {
@@ -149,7 +161,7 @@ export class ManyDsl<T> {
 
   /** The element is a member only under these choices. */
   tagged<C extends string>(axis: Axis<C>, choice: NoInfer<C>): ManyDsl<T>;
-  tagged(...points: readonly AxisPoint[]): ManyDsl<T>;
+  tagged(...points: AxisPoint[]): ManyDsl<T>;
   tagged(...args: readonly unknown[]): ManyDsl<T> {
     return new ManyDsl(tagged(this.draft, args));
   }
@@ -178,7 +190,7 @@ export class ModifyDsl<T> {
 
   /** The modification applies only under these choices. */
   tagged<C extends string>(axis: Axis<C>, choice: NoInfer<C>): ModifyDsl<T>;
-  tagged(...points: readonly AxisPoint[]): ModifyDsl<T>;
+  tagged(...points: AxisPoint[]): ModifyDsl<T>;
   tagged(...args: readonly unknown[]): ModifyDsl<T> {
     return new ModifyDsl(tagged(this.draft, args));
   }
@@ -222,13 +234,13 @@ export class SubcontextDsl<T> {
 
   /** The subcontext is bound only under these choices. */
   tagged<C extends string>(axis: Axis<C>, choice: NoInfer<C>): SubcontextDsl<T>;
-  tagged(...points: readonly AxisPoint[]): SubcontextDsl<T>;
+  tagged(...points: AxisPoint[]): SubcontextDsl<T>;
   tagged(...args: readonly unknown[]): SubcontextDsl<T> {
     return new SubcontextDsl(tagged(this.draft, args), this.resultKey, this.locals);
   }
 
   /** Keys whose components the caller supplies with every run, such as the request being handled. */
-  localDependency(...keys: readonly AnyKey[]): SubcontextDsl<T> {
+  localDependency(...keys: AnyKey[]): SubcontextDsl<T> {
     return new SubcontextDsl(this.draft, this.resultKey, [...this.locals, ...keys.map(key => singleKey(key, 'localDependency', this.localDependency))]);
   }
 
@@ -258,17 +270,17 @@ export class ModuleDef {
 
   /** Defines the component of a key. Tagged definitions of one key are alternatives. */
   make<K extends AnyKey>(key: K): MakeDsl<TypeOf<K>> {
-    return new MakeDsl({ module: this, key: singleKey(key, 'make', this.make), tags: [] });
+    return new MakeDsl({ module: this, key: singleKey(key, 'make', this.make), tags: [], markers: NO_MARKERS });
   }
 
   /** Adds an element to the set of a key: `locator.get(DIKey.set(key))`. */
   many<K extends AnyKey>(key: K): ManyDsl<TypeOf<K>> {
-    return new ManyDsl({ module: this, key: DIKey.set(singleKey(key, 'many', this.many)), tags: [] });
+    return new ManyDsl({ module: this, key: DIKey.set(singleKey(key, 'many', this.many)), tags: [], markers: NO_MARKERS });
   }
 
   /** Changes the component of a key that another definition makes. */
   modify<K extends AnyKey>(key: K): ModifyDsl<TypeOf<K>> {
-    return new ModifyDsl({ module: this, key: singleKey(key, 'modify', this.modify), tags: [] });
+    return new ModifyDsl({ module: this, key: singleKey(key, 'modify', this.modify), tags: [], markers: NO_MARKERS });
   }
 
   /**
@@ -279,11 +291,11 @@ export class ModuleDef {
    */
   makeSubcontext<K extends AnyKey>(result: K): SubcontextDsl<TypeOf<K>> {
     const key = singleKey(result, 'makeSubcontext', this.makeSubcontext);
-    return new SubcontextDsl({ module: this, key: DIKey.subcontext(key), tags: [] }, key, []);
+    return new SubcontextDsl({ module: this, key: DIKey.subcontext(key), tags: [], markers: NO_MARKERS }, key, []);
   }
 
   /** The module with the definitions of the others added. A definition that is there already stays once. */
-  append(...others: readonly ModuleDef[]): ModuleDef {
+  append(...others: ModuleDef[]): ModuleDef {
     return new ModuleDef([...this.bindings, ...others.flatMap(other => other.bindings)]);
   }
 

@@ -58,7 +58,7 @@ export const module: ModuleDef = new ModuleDef()
   .make(Database).named('async').from().func([Config], async config => new Postgres(config))
   .make(Database).named('alias').from().alias(Postgres)
   .make(Database).named('alias2').from().alias(DIKey.of(Postgres).named('x'))
-  .make(Database).named('functoid').from().functoid(Functoid.fromClass(Postgres, [Config]))
+  .make(Database).named('functoid').from().functoid(Functoid.fromConstructor(Postgres, [Config]))
   .make(String).named('app-name').from().value('MyApp')
   .make(Number).named('port').from().value(8080)
   .make(Logger).from().value({ log() {} })
@@ -137,7 +137,7 @@ new ModuleDef().modify(Config).by([], config => config.env);
 // @ts-expect-error the release receives a Postgres
 new ModuleDef().make(Database).from().resource([Config], config => new Postgres(config), (released: Config) => released);
 // @ts-expect-error the dependencies of the class are a Config
-Functoid.fromClass(Postgres, [Database]);
+Functoid.fromConstructor(Postgres, [Database]);
 // @ts-expect-error a set of plugins is not a Database
 export const wrongGet: Database = locator.get(DIKey.set(Plugin));
 // @ts-expect-error the local dependency is a Request
