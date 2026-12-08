@@ -27,7 +27,8 @@ configuration switches, in a test, without constructing a single component.
   and a launcher that plans exactly what the chosen ones need.
 - **Only what is needed.** Nothing is made that the roots do not reach.
 
-The siblings of this port are [Gore](https://github.com/7mind/gore) for Go and
+The siblings of this port are [Gore](https://github.com/7mind/gore) for Go,
+[DICS](https://github.com/PlayQ/dics) for C#, [dicxx](https://github.com/7mind/dicxx) for C++ and
 [izumi-chibi-py](https://github.com/7mind/izumi-chibi-py) for Python.
 
 ## Install
@@ -37,8 +38,8 @@ npm install @izumi-framework/izumi-chibi-ts
 ```
 
 The package is ESM only, needs Node 22 or later (or another runtime with ES2022; only `runMain` of
-the role launcher needs a process), and TypeScript 5.4 or later for its types. It works with standard decorators and with `experimentalDecorators`;
-decorators are optional.
+the role launcher needs a process), and TypeScript 5.4 or later for its types. It works with
+standard decorators and with `experimentalDecorators`; decorators are optional.
 
 ## Quick start
 
