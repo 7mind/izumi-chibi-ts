@@ -21,10 +21,12 @@ values that are passed along: no registry of keys, no table of classes, no singl
 | `src/distage/runtime` | `execute.ts` (the two drivers), `locator.ts`, `subcontext.ts` | `model`, `planner` (types) |
 | `src/distage/injector.ts`, `index.ts` | The entry points | everything above |
 | `src/cli` | The command-line parser of the role launcher; knows nothing of dependency injection | nothing |
-| `src/roles` | Roles and their launcher | `distage`, `cli`, Node |
+| `src/roles` | Roles and their launcher | the entry points of `distage` and `cli` |
 
-Only `src/roles` uses Node APIs (signals, the process, the console). Everything else needs ES2022
-and nothing more: `tsconfig.build.json` compiles the sources without the types of Node.
+Nothing needs more than ES2022, with two exceptions in `src/roles`: `runMain` (`main.ts`) reaches
+the process, its signals, its streams and a timer through `globalThis`, and `RoleApp.run` makes an
+`AbortController` when it is given no signal. `tsconfig.build.json` compiles all sources without
+the types of Node or of the DOM.
 
 A module is copied by every step of the DSL, so a chain of n definitions costs n²/2 copies of a
 reference: 5,000 definitions in one chain take about a second, 20,000 about twenty. Modules of

@@ -3,6 +3,7 @@
 // library checking on and without the types of Node, and runs it.
 import { Activation, Axis, DIKey, Functoid, Injector, Lifecycle, Marker, ModuleDef, Reflected, type Locator, type Subcontext } from '@izumi-framework/izumi-chibi-ts';
 import { parse, ParserDef } from '@izumi-framework/izumi-chibi-ts/cli';
+import { RoleApp, type RoleTask, bundledRoles, makeTask } from '@izumi-framework/izumi-chibi-ts/roles';
 
 class Config { constructor(readonly dsn: string) {} }
 interface Repository { describe(): string }
@@ -36,6 +37,11 @@ export function rejectedByTheCompiler(): void {
   // @ts-expect-error wrong type
   new ModuleDef().make(Config).from().value(1);
 }
+class Hello implements RoleTask {
+  start(): void {}
+}
+const app = new RoleApp({ name: 'consumer', module: makeTask(new ModuleDef(), Hello, { id: 'hello' }).from().type(Hello).append(bundledRoles) });
+const wired: boolean = app.check().ok;
 const def = new ParserDef();
-(globalThis as unknown as { console: { log(...a: unknown[]): void } }).console.log(service.repository.describe(), n, injector.verify(module, [Service]).ok, parse(['-x', ':r']).ok, def.isEmpty());
+(globalThis as unknown as { console: { log(...a: unknown[]): void } }).console.log(service.repository.describe(), n, injector.verify(module, [Service]).ok, parse(['-x', ':r']).ok, def.isEmpty(), wired);
 locator.closeSync();

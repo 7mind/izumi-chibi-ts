@@ -23,6 +23,8 @@ configuration switches, in a test, without constructing a single component.
 - **Sets, modifications, subcontexts.** Set bindings with references and weak references,
   changes to components that other modules define, and parts of the graph that are produced once
   per request.
+- **Roles.** An application with several entrypoints, a command line that chooses among them,
+  and a launcher that plans exactly what the chosen ones need.
 - **Only what is needed.** Nothing is made that the roots do not reach.
 
 The siblings of this port are [Gore](https://github.com/7mind/gore) for Go and
@@ -34,8 +36,8 @@ The siblings of this port are [Gore](https://github.com/7mind/gore) for Go and
 npm install @izumi-framework/izumi-chibi-ts
 ```
 
-The package is ESM only, needs Node 22 or later (or another runtime with ES2022), and TypeScript
-5.4 or later for its types. It works with standard decorators and with `experimentalDecorators`;
+The package is ESM only, needs Node 22 or later (or another runtime with ES2022; only `runMain` of
+the role launcher needs a process), and TypeScript 5.4 or later for its types. It works with standard decorators and with `experimentalDecorators`;
 decorators are optional.
 
 ## Quick start
@@ -594,6 +596,34 @@ under some of them, each with an activation that shows it. The example under
 plans: a key that the module does not bind is taken from the parent, and a key that neither has is
 a planning error. The child locators must be closed before the parent.
 
+## Roles and the launcher
+
+An application often has several entrypoints: a server, a migration, a report. With
+`@izumi-framework/izumi-chibi-ts/roles` each of them is a *role*: a component that is declared in
+a module like any other, with the name it is launched by. A launch names the roles to run on the
+command line; they become the roots of one plan, so what several roles need exists once and what
+none of them needs is not constructed.
+
+```ts
+import { RoleApp, bundledRoles, makeService, makeTask, runMain } from '@izumi-framework/izumi-chibi-ts/roles';
+
+const migrate = makeTask(new ModuleDef(), Migrate, { id: 'migrate' }).from().type(Migrate);
+const api = makeService(new ModuleDef(), Api, { id: 'api', doc: 'serve the API', options: apiOptions }).from().type(Api);
+const app = new RoleApp({ name: 'shop', module: components.append(migrate, api, bundledRoles) });
+
+await runMain(app);                 // shop -u repo:prod :migrate :api --listen=:8080
+app.check().orThrow();              // in a test: every role under every activation, nothing constructed
+```
+
+Tasks run first, in the order of the command line; then the services start. SIGINT or SIGTERM
+stops the services in the reverse order and releases everything. The command line has the syntax
+of the launcher of distage (`-u axis:choice`, `:role --option=value -- free arguments`); its
+parser, `@izumi-framework/izumi-chibi-ts/cli`, gives the answers of the Scala parser on 34,425
+recorded command lines. An option that nobody declares is an error.
+
+[docs/roles.md](docs/roles.md) says what a launch does step by step and what happens when
+something fails, with a complete example.
+
 ## Differences from Scala distage
 
 - An unbound key is a planning error unless a parent locator has it; upstream plans an import.
@@ -603,7 +633,7 @@ a planning error. The child locators must be closed before the parent.
 - The choices of an axis are declared with the axis, not inferred from the tags in a module.
 - Modifications apply in the order of their definition.
 - Verification is exact; the upstream `PlanVerifier` is an approximation in both directions.
-- Not included: automatic sets, `Roots.Everything`, configuration, plugins, the test kit.
+- Not included: automatic sets, `Roots.Everything`, configuration files, plugins, the test kit.
 
 [docs/design-decisions.md](docs/design-decisions.md) gives the reasons, and
 [docs/upstream-reference.md](docs/upstream-reference.md) says which upstream sources each part
