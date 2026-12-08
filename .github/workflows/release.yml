@@ -33,13 +33,10 @@ jobs:
           echo "experimental-features = nix-command flakes" >> ~/.config/nix/nix.conf
 
       - name: Install dependencies
-        run: nix develop --command npm install
+        run: nix develop --command npm ci
 
-      - name: Run tests
-        run: nix develop --command npm test
-
-      - name: Build
-        run: nix develop --command npm run build
+      - name: Type check, test and build
+        run: nix develop --command npm run check
 
       - name: Publish to npm
         run: nix develop --command npm publish --provenance --access public

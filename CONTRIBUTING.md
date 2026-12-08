@@ -1,55 +1,42 @@
-# Contributing to distage
-
-Thank you for your interest in contributing to distage!
+# Contributing to izumi-chibi-ts
 
 ## Development Setup
 
-This project uses Nix for development environment management:
+Node 22 or later is all that is needed; `nix develop` provides it.
 
 ```bash
-# Enter development environment
-nix develop
-
-# Install dependencies
-npm install
-
-# Run tests
-npm test
-
-# Run tests in watch mode
+npm ci
+npm run check          # type check, tests, build: what CI runs
+npm test               # the tests alone
 npm run test:watch
-
-# Run tests with coverage
 npm run test:coverage
-
-# Check types (linting)
-npm run lint
-
-# Build the project
-npm run build
+npm run mutants        # the tests must notice a fixed list of deliberate defects
+npm run check:package  # the packed package, compiled by a user's project with TypeScript 5.4
 ```
 
-## Running Tests
+## What a change needs
 
-All tests must pass before submitting a PR:
+- A test that fails without the change. For a defect, write the test first and see it fail for the
+  expected reason.
+- A behaviour that the documents promise has a mutant in `tools/mutants.ts`: a single change of
+  the sources that breaks it, which the tests must notice.
+- The rule that selects a binding lives in `src/distage/solver` and nowhere else. A change to it
+  must keep both replays of the recorded answers of Scala distage passing
+  (`tests/conformance/corpus/README.md` says how they were recorded).
+- The programs under `examples/` are compiled, run and compared with their recorded output, and the
+  documents show them character for character: after changing one, record its output and run
+  `npm run docs:embed`.
+- No `any`, no `@ts-ignore`, no module-level mutable state, no Node API outside `src/roles`.
 
-```bash
-npm test
-```
-
-## Code Style
-
-- Use TypeScript with strict mode enabled
-- Follow the existing code style
-- Add tests for new features
-- Update documentation as needed
+[docs/architecture.md](docs/architecture.md) describes the layout of the sources and of the tests;
+[docs/design-decisions.md](docs/design-decisions.md) gives the reasons behind the design.
 
 ## Submitting Changes
 
 1. Fork the repository
 2. Create a feature branch: `git checkout -b my-feature`
 3. Make your changes and add tests
-4. Ensure all tests pass: `npm test`
+4. Ensure everything passes: `npm run check`
 5. Commit your changes with descriptive messages
 6. Push to your fork: `git push origin my-feature`
 7. Open a Pull Request
@@ -97,37 +84,11 @@ The project uses GitHub Actions for continuous integration:
 
 - **CI Workflow** (`.github/workflows/ci.yml`):
   - Runs on every push and pull request
-  - Executes tests, linting, and builds
-  - Uploads coverage reports
+  - Type check, tests and build in the Nix environment, with a coverage report
+  - The same on Node 22, 24 and 26
+  - The packed package compiled by a user's project with TypeScript 5.4
 
 - **Release Workflow** (`.github/workflows/release.yml`):
   - Triggered on version tags (v*.*.*)
   - Publishes to npm
   - Creates GitHub releases
-
-## Project Structure
-
-```
-distage/
-├── src/
-│   ├── core/         # Core DI engine (Planner, Producer, Injector)
-│   ├── dsl/          # Fluent API (ModuleDef)
-│   └── model/        # Data models (DIKey, Binding, Activation)
-├── tests/            # Test files
-├── dist/             # Build output (generated)
-└── flake.nix         # Nix development environment
-```
-
-## Architecture
-
-distage follows distage's architecture:
-
-1. **ModuleDef** - DSL for defining bindings
-2. **Planner** - Analyzes dependency graph, detects issues
-3. **Producer** - Instantiates objects based on plan
-4. **Locator** - Provides type-safe access to instances
-5. **Injector** - Main entry point
-
-## Questions?
-
-Feel free to open an issue for any questions or concerns!

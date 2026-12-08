@@ -26,6 +26,7 @@
   "sideEffects": false,
   "files": [
     "dist",
+    "src",
     "README.md",
     "LICENSE"
   ],
@@ -43,7 +44,8 @@
     "record": "npm run tools && node build/tools/tools/record-corpus.js",
     "prepublishOnly": "npm run check",
     "docs:embed": "npm run tools && node build/tools/tools/embed-examples.js",
-    "mutants": "npm run tools && node build/tools/tools/mutants.js"
+    "mutants": "npm run tools && node build/tools/tools/mutants.js",
+    "check:package": "tools/check-package.sh"
   },
   "repository": {
     "type": "git",
