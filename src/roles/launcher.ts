@@ -1,0 +1,349 @@
+import { EMPTY_ARGS } from '../cli/index.js';
+import { Activation, type Axis, DefinitionError, Injector, type Locator, ModuleDef, type VerificationResult, type VerifyOptions } from '../distage/index.js';
+import { unsetAxes } from './activation.js';
+import { ServiceEntry, TaskEntry } from './bundled.js';
+import { parseExclusions, selectRoles } from './check.js';
+import { type AcceptedCommandLine, type LaunchedRole, acceptCommandLine } from './commandline.js';
+import { ParserSchema, RoleAppArgs } from './components.js';
+import { type Declared, readDeclared } from './declared.js';
+import { type RoleAppDefinition, definitionProblems } from './definition.js';
+import { LaunchError, type LaunchFailure, describeCause } from './errors.js';
+import { helpSchema } from './help.js';
+import { ActivationInfo, AppInfo, type RoleBinding, type RoleVariant, RolesInfo, formatAxes } from './info.js';
+import { Logger, createLogger, lineWriter } from './logger.js';
+import { Output, outputTo } from './output.js';
+import type { RoleKind } from './role.js';
+import { type Entrypoint, runTasks, startServices, stopServices } from './running.js';
+import { type RunOptions, type RunSettings, runSettings } from './settings.js';
+import { type Shutdown, ShutdownInitiator, newShutdown } from './shutdown.js';
+import type { LaunchSignal } from './signal.js';
+
+/** What {@link RoleApp.check} verifies. Without any of it: every role under every activation. */
+export interface CheckConfig extends Omit<VerifyOptions, 'exclude'> {
+  /**
+   * The roles to check:
+   *
+   *     '*' or ''            all roles
+   *     'role1 role2'        these roles
+   *     '* -role1 -role2'    all roles but these
+   */
+  readonly roles?: string;
+  /**
+   * Combinations of choices that the application does not support and that are therefore not
+   * checked. Combinations are separated by `|`, the choices of one combination by spaces:
+   *
+   *     'repo:dummy'                           nothing with the dummy repository
+   *     'repo:dummy | scene:managed'           nor anything with the managed scene
+   *     'repo:dummy mode:test | scene:managed' the dummy repository only together with mode:test
+   */
+  readonly excludeActivations?: string;
+}
+
+const DISCARD = (): void => undefined;
+
+/** The clock of a logger that writes nothing. */
+const NO_CLOCK = (): Date => new Date(0);
+
+/** The event of a signal that says that the launch was asked to end. */
+const ABORT = 'abort';
+
+
+/** The values of one launch that the launcher puts into the module of the application. */
+interface Provided {
+  readonly args: RoleAppArgs;
+  readonly info: RolesInfo;
+  readonly logger: Logger;
+  readonly output: Output;
+  readonly shutdown: ShutdownInitiator;
+}
+
+/** What is decided about a launch before anything is constructed. */
+interface Launch {
+  readonly roles: readonly LaunchedRole[];
+  readonly available: readonly RoleBinding[];
+  readonly logger: Logger;
+  readonly activation: Activation;
+  /** The axes of the application that the activation leaves open. */
+  readonly unset: readonly Axis[];
+  readonly module: ModuleDef;
+  readonly shutdown: Shutdown;
+}
+
+/**
+ * An application that has several entrypoints, called roles, of which every launch runs those
+ * that its command line names:
+ *
+ *     const app = new RoleApp({ name: 'shop', version: '1.0', module, defaultActivation: Activation.of(Repo.is('dummy')) });
+ *     await app.run(['-u', 'repo:prod', ':migrate', ':api', '--listen=:8080'], { signal, output, log });
+ *
+ * A role application is an immutable value: running it does not change it, and the same value
+ * runs any number of times, also at the same time.
+ */
+export class RoleApp {
+  /** What the application was made of. */
+  readonly definition: RoleAppDefinition;
+
+  /** Throws a `DefinitionError` when the definition is not one; what it declares is examined by every launch and every check. */
+  constructor(definition: RoleAppDefinition) {
+    if (typeof definition !== 'object' || definition === null) {
+      throw new DefinitionError([{ message: 'a role application is made of a definition such as { name, module }', origin: undefined }]);
+    }
+    const problems = definitionProblems(definition);
+    if (problems.length > 0) {
+      throw new DefinitionError(problems.map(message => ({ message, origin: undefined })));
+    }
+    this.definition = Object.freeze({
+      ...definition,
+      ...(definition.requiredRoles === undefined ? {} : { requiredRoles: Object.freeze([...definition.requiredRoles]) }),
+    });
+    Object.freeze(this);
+  }
+
+  /**
+   * The application with some parts of its definition replaced; this one is unchanged. A test
+   * replaces components this way:
+   *
+   *     app.with({ module: app.definition.module.overriddenBy(fakes) })
+   */
+  with(changes: Partial<RoleAppDefinition>): RoleApp {
+    return new RoleApp({ ...this.definition, ...changes });
+  }
+
+  private get name(): string {
+    return this.definition.name ?? '';
+  }
+
+  private get version(): string {
+    return this.definition.version ?? '';
+  }
+
+  /**
+   * The module that is planned: what the launcher provides, overridden by the application. The
+   * sets of all tasks and of all services of the application are for `:all-tasks` and
+   * `:all-roles`: an element exists under the tags of the binding it stands for.
+   */
+  private launchModule(declared: Declared, provided: Provided): ModuleDef {
+    const launcher = new ModuleDef()
+      .make(RoleAppArgs).from().value(provided.args)
+      .make(RolesInfo).from().value(provided.info)
+      .make(ActivationInfo).from().value(new ActivationInfo([...declared.axes]))
+      .make(AppInfo).from().value(new AppInfo(this.name, this.version))
+      .make(ShutdownInitiator).from().value(provided.shutdown)
+      .make(Logger).from().value(provided.logger)
+      .make(Output).from().value(provided.output)
+      .make(ParserSchema).from().value(helpSchema(this.name, this.version, declared))
+      .many(TaskEntry).declare()
+      .many(ServiceEntry).declare();
+    const withEntries = declared.roles.variants.filter(({ role }) => !role.bundled).reduce(withEntryOf, launcher);
+    return withEntries.overriddenBy(this.definition.module);
+  }
+
+  /** Decides what a launch does, without constructing anything. */
+  private prepare(commandLine: readonly string[], settings: RunSettings): Launch {
+    const declared = readDeclared(this.definition);
+    const accepted: AcceptedCommandLine = acceptCommandLine(commandLine, declared, this.definition.requiredRoles ?? []);
+    const activation = (this.definition.defaultActivation ?? Activation.empty).with(...accepted.choices);
+    const logger = createLogger({ level: accepted.logLevel, clock: settings.clock, write: lineWriter(accepted.logFormat, settings.log) });
+    const shutdown = newShutdown();
+    const module = this.launchModule(declared, {
+      args: accepted.args,
+      info: new RolesInfo(declared.roles.available, accepted.roles.map(({ role }) => role)),
+      logger,
+      output: outputTo(settings.output, settings.colors),
+      shutdown: shutdown.initiator,
+    });
+    return { roles: accepted.roles, available: declared.roles.available, logger, activation, unset: unsetAxes(declared.axes, activation), module, shutdown };
+  }
+
+  /**
+   * Launches the roles that the command line names. `commandLine` is the command line without
+   * the name of the program.
+   *
+   * The roles and everything they need are planned as a whole and constructed. Then the tasks
+   * run, one after another, in the order of the command line, and after them the services are
+   * started in that order. If there are services, the launch waits until its signal is aborted or
+   * a component asks for the end through the {@link ShutdownInitiator}; then it stops the services
+   * in the reverse order and releases what was acquired, in the reverse order too.
+   *
+   * The promise is fulfilled when all that went well. It is rejected with
+   *
+   * - a `DefinitionError` when the application is declared wrongly, and a `CommandLineError` when
+   *   the command line is refused: nothing was planned;
+   * - the `PlanningError` of the core when the roles cannot be planned: nothing was constructed;
+   * - the `ProvisioningError` of the core when a component cannot be made: what was acquired has
+   *   been released;
+   * - a {@link LaunchError} that lists everything else that failed: a task, the start or the stop
+   *   of a service, a release, a request to end that came before the tasks were done or with a
+   *   cause. What was started before the failure has been stopped and released.
+   */
+  async run(commandLine: readonly string[], options?: RunOptions): Promise<void> {
+    const settings = runSettings(commandLine, options);
+    const launch = this.prepare(commandLine, settings);
+    const { logger: log, activation } = launch;
+    log.info('Application is about to start', { name: this.name, version: this.version });
+    log.info('Roles', { launching: launch.roles.map(({ role }) => role.id), available: launch.available.map(role => role.id) });
+    if (launch.unset.length > 0) {
+      log.warn('Some axes have no choice, neither on the command line nor by default', { axes: formatAxes(launch.unset) });
+    }
+
+    const injector = new Injector();
+    const plan = injector.plan(launch.module, launch.roles.map(({ role }) => role.key), { activation });
+    log.info('Planning finished', { activation: String(activation), steps: plan.steps.length });
+    if (log.enabled('debug')) {
+      log.debug('Plan', { plan: plan.toString() });
+    }
+    if (settings.signal.aborted) {
+      throw new LaunchError([{ phase: 'interrupt', role: undefined, cause: settings.signal.reason }]);
+    }
+    const locator = await injector.produceAsync(plan);
+
+    const failures: LaunchFailure[] = [];
+    try {
+      failures.push(...(await this.work(launch, locator, settings)));
+    } finally {
+      // whatever happened, also a defect of the launcher itself: what was acquired is released
+      try {
+        await locator.close();
+      } catch (cause) {
+        failures.push({ phase: 'release', role: undefined, cause });
+      }
+      for (const failure of failures) {
+        log.debug('Failure', failureFields(failure));
+      }
+      log.info('Application finished');
+    }
+    if (failures.length > 0) {
+      throw new LaunchError(failures);
+    }
+  }
+
+  /** Runs the tasks, runs the services until the launch is asked to end and stops them. Returns what failed. */
+  private async work(launch: Launch, locator: Locator, settings: RunSettings): Promise<LaunchFailure[]> {
+    const { logger: log, shutdown } = launch;
+    const { signal } = settings;
+    const entrypoints = (kind: RoleKind): Entrypoint[] =>
+      launch.roles.filter(({ role }) => role.kind === kind).map(({ role, args }) => ({ id: role.id, component: locator.get(role.key), args }));
+    const tasks = entrypoints('task');
+    const services = entrypoints('service');
+    /** The cause that a component gave for ending the application, as a failure of the launch. */
+    const givenCause = (): LaunchFailure[] => (shutdown.cause() === undefined ? [] : [{ phase: 'shutdown', role: undefined, cause: shutdown.cause() }]);
+
+    log.info('Going to run tasks', { tasks: tasks.length });
+    const unfinished = await runTasks(tasks, signal, log);
+    if (unfinished !== undefined) {
+      return [unfinished];
+    }
+    if (services.length === 0) {
+      log.info('No services to run, exiting...');
+      return givenCause();
+    }
+
+    log.info('Going to run services', { services: services.length });
+    const { running, failure } = await startServices(services, signal, log);
+    if (failure === undefined && !settings.exitImmediately) {
+      log.info('Waiting for termination...');
+      if ((await requestToEnd(signal, shutdown)) === 'signal') {
+        log.warn('Termination requested');
+      } else {
+        log.info('Shutdown initiated by the application');
+      }
+    }
+    log.info('Going to shut down...');
+    const failed = [...(failure === undefined ? [] : [failure]), ...givenCause()];
+    return [...failed, ...(await stopServices(running, log))];
+  }
+
+  /**
+   * Verifies, without constructing anything, that the roles of the application can be assembled
+   * under every activation: every combination of choices on its axes, except those that the
+   * configuration excludes. It is meant for a test:
+   *
+   *     it('is wired', () => { app.check().orThrow(); });
+   *
+   * The selected roles are checked together, as the roots of one verification; the result is
+   * that of `Injector.verify`, and `budget`, `allowUnused` and `provided` are passed on to it.
+   * The default activation of the application plays no part: every activation is checked.
+   *
+   * Throws a `DefinitionError` when the application is declared wrongly, and when the selection
+   * of roles or an excluded combination cannot be understood.
+   */
+  check(config?: CheckConfig): VerificationResult {
+    const { roles: selection, excludeActivations, ...verify } = config ?? {};
+    const refuse = (problems: readonly string[]): never => {
+      throw new DefinitionError(problems.map(message => ({ message: `check: ${message}`, origin: undefined })));
+    };
+    // a program without types may give anything
+    const notTexts = [
+      ...(selection === undefined || typeof selection === 'string' ? [] : ['`roles` is not a text such as "* -role1"']),
+      ...(excludeActivations === undefined || typeof excludeActivations === 'string' ? [] : ['`excludeActivations` is not a text such as "repo:dummy | world:mock"']),
+    ];
+    if (notTexts.length > 0) {
+      refuse(notTexts);
+    }
+    const declared = readDeclared(this.definition);
+    const selected = selectRoles(selection ?? '', declared.roles.available);
+    const excluded = parseExclusions(excludeActivations ?? '', declared.axes);
+    const problems = [...selected.problems, ...excluded.problems];
+    if (problems.length > 0) {
+      refuse(problems);
+    }
+    // what a launch would provide, with nothing in it
+    const module = this.launchModule(declared, {
+      args: { globalParameters: EMPTY_ARGS, roles: [] },
+      info: new RolesInfo(declared.roles.available, selected.roles),
+      logger: createLogger({ level: 'critical', clock: NO_CLOCK, write: DISCARD }),
+      output: outputTo(DISCARD, false),
+      shutdown: newShutdown().initiator,
+    });
+    return new Injector().verify(module, selected.roles.map(role => role.key), { ...verify, exclude: excluded.combinations });
+  }
+}
+
+/**
+ * The module with the element that stands for one binding of a role added to the set of all
+ * tasks or of all services. The compiler checked where the role was declared that its component
+ * is a task or a service.
+ */
+function withEntryOf(module: ModuleDef, { role, binding }: RoleVariant): ModuleDef {
+  const id = role.id;
+  return module
+    .many(role.kind === 'task' ? TaskEntry : ServiceEntry)
+    .tagged(...binding.tags)
+    .from()
+    .func([role.key], component => ({ id, component }));
+}
+
+/** What the log says about a failure at the level debug: the stack of its cause, which the message of the error lacks. */
+function failureFields(failure: LaunchFailure): Record<string, unknown> {
+  const stack = failure.cause instanceof Error ? failure.cause.stack : undefined;
+  return {
+    phase: failure.phase,
+    ...(failure.role === undefined ? {} : { role: failure.role }),
+    error: describeCause(failure.cause),
+    ...(stack === undefined ? {} : { stack }),
+  };
+}
+
+/**
+ * Waits for the request to end a launch and tells where it came from. A request that was made
+ * already is answered at once. No listener stays on the signal.
+ */
+function requestToEnd(signal: LaunchSignal, shutdown: Shutdown): Promise<'signal' | 'shutdown'> {
+  if (signal.aborted) {
+    return Promise.resolve('signal');
+  }
+  if (shutdown.initiated()) {
+    return Promise.resolve('shutdown');
+  }
+  return new Promise(resolve => {
+    const onAbort = (): void => {
+      withdraw();
+      resolve('signal');
+    };
+    const withdraw = shutdown.onInitiated(() => {
+      signal.removeEventListener(ABORT, onAbort);
+      resolve('shutdown');
+    });
+    signal.addEventListener(ABORT, onAbort, { once: true });
+  });
+}

@@ -1,0 +1,63 @@
+import { ParserDef, type RoleArgs } from '../cli/index.js';
+import { Activation, ModuleDef } from '../distage/index.js';
+
+/** What an application says about itself to the launcher. */
+export interface RoleAppDefinition {
+  /** The name of the application, for the log and the help. */
+  readonly name?: string;
+  /** The version of the application, for the log and the help. */
+  readonly version?: string;
+  /** The components and the roles of the application. */
+  readonly module: ModuleDef;
+  /**
+   * The choices on the axes that the command line leaves open. A choice given with `-u` replaces
+   * the default on its axis.
+   */
+  readonly defaultActivation?: Activation;
+  /**
+   * Roles that every launch runs, after those of the command line. A role that the command line
+   * names as well is launched once, with the arguments from there.
+   */
+  readonly requiredRoles?: readonly RoleArgs[];
+  /**
+   * Further options of the application itself. They precede the first role on the command line,
+   * and components read them from the parsed command line, `RoleAppArgs`.
+   */
+  readonly options?: ParserDef;
+}
+
+function isRoleArgs(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const { role, roleParameters } = value as { readonly role?: unknown; readonly roleParameters?: unknown };
+  return typeof role === 'string' && typeof roleParameters === 'object' && roleParameters !== null;
+}
+
+/**
+ * The mistakes in the shape of a definition, each as a sentence. The compiler finds them in a
+ * program with types; this is for one without.
+ */
+export function definitionProblems(definition: RoleAppDefinition): string[] {
+  const problems: string[] = [];
+  const { name, version, module, defaultActivation, requiredRoles, options } = definition as { readonly [K in keyof RoleAppDefinition]?: unknown };
+  if (!(module instanceof ModuleDef)) {
+    problems.push('a role application needs a module: `module` is not a ModuleDef');
+  }
+  if (name !== undefined && typeof name !== 'string') {
+    problems.push('the name of a role application is a string');
+  }
+  if (version !== undefined && typeof version !== 'string') {
+    problems.push('the version of a role application is a string');
+  }
+  if (defaultActivation !== undefined && !(defaultActivation instanceof Activation)) {
+    problems.push('`defaultActivation` is not an Activation');
+  }
+  if (options !== undefined && !(options instanceof ParserDef)) {
+    problems.push('`options` is not a ParserDef');
+  }
+  if (requiredRoles !== undefined && !(Array.isArray(requiredRoles) && requiredRoles.every(isRoleArgs))) {
+    problems.push('`requiredRoles` is not a list of roles with their arguments, such as { role: "api", roleParameters: EMPTY_ARGS }');
+  }
+  return problems;
+}

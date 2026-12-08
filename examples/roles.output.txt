@@ -1,0 +1,81 @@
+distage: [RunAllRoles, RunAllTasks, Api, Help, Seed] can be planned under every activation (13 cases examined)
+connect to the database
+order 1 for alice: 100, kept in the database
+order 2 for bob: 200, kept in the database
+serving 2 orders on :8080
+stopped serving
+disconnect from the database
+time=2026-12-06T12:00:00.000Z level=INFO msg="Application is about to start" name=shop version=1.0
+time=2026-12-06T12:00:00.000Z level=INFO msg=Roles launching=[seed] available="[all-roles all-tasks api help seed]"
+time=2026-12-06T12:00:00.000Z level=INFO msg="Planning finished" activation={repo:dummy} steps=3
+time=2026-12-06T12:00:00.000Z level=INFO msg="Going to run tasks" tasks=1
+time=2026-12-06T12:00:00.000Z level=INFO msg="Task is about to start" task=seed
+order 1 for carol: 5, kept in memory
+time=2026-12-06T12:00:00.000Z level=INFO msg="Task finished" task=seed
+time=2026-12-06T12:00:00.000Z level=INFO msg="No services to run, exiting..."
+time=2026-12-06T12:00:00.000Z level=INFO msg="Application finished"
+the command line has 3 problems:
+  1. unknown choice "staging" of the axis "repo" (choices: prod, dummy)
+  2. unknown roles: migrate
+  3. the arguments of the role :seed: unknown option "force"
+
+Available roles:
+[ ] all-roles, service RunAllRoles (at …)
+[ ] all-tasks, task RunAllTasks (at …)
+[ ] api, service Api (at …)
+[ ] help, task Help (at …)
+[ ] seed, task Seed (at …)
+
+Try ':help' to get application specific help
+shop 1.0
+
+General commandline format:
+
+  * shop [launcher options] [:role-name [role options] -- <role-args>]
+
+  Options:
+  
+    -ll {trace|debug|info|warn|error|critical}, --log-level-root={trace|debug|info|warn|error|critical}
+        root log level
+    
+    -lf {text|json}, --log-format={text|json}
+        log format
+    
+    -u <axis>:<choice>, --use=<axis>:<choice>
+        activate a choice on functionality axis
+
+Notes:
+
+  * Example:
+
+    shop :help :my-role -- my-role-arg :role2
+
+Available functionality choices:
+
+  - repo: prod, dummy
+
+:all-roles <args>
+
+  run all services of the application (but not the bundled ones), each with these arguments
+
+:all-tasks <args>
+
+  run all tasks of the application (but not the bundled ones), each with these arguments
+
+:api [options]
+
+  serve the orders until the application is stopped
+
+  Options:
+  
+    -l <host:port>, --listen=<host:port>
+        the address to listen on (127.0.0.1:8080 by default)
+
+:help
+
+  show commandline help
+
+:seed <args>
+
+  place the orders given as customer:amount
+
