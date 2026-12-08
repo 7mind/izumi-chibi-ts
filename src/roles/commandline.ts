@@ -3,6 +3,7 @@ import type { AxisPoint } from '../distage/index.js';
 import { parseChoices } from './activation.js';
 import { HELP_ROLE } from './bundled.js';
 import { type Declared, LOG_FORMAT_OPTION, LOG_LEVEL_OPTION, USE_OPTION, roleUsageProblems, usageProblems } from './declared.js';
+import { frozenArgs, frozenRoleArgs } from './definition.js';
 import { CommandLineError } from './errors.js';
 import { type RoleBinding, RolesInfo, roleList } from './info.js';
 import { LOG_FORMATS, LOG_LEVELS, type LogFormat, type LogLevel, parseLogFormat, parseLogLevel } from './logger.js';
@@ -91,14 +92,15 @@ export function acceptCommandLine(commandLine: readonly string[], declared: Decl
   // what precedes the first role
   const parsed = parse(commandLine);
   const duplicated = parsed.ok ? [] : [parsed.error.message];
-  const global = parsed.args.globalParameters;
+  // what the components and the roles are given of the command line is read-only, as its type says
+  const global = frozenArgs(parsed.args.globalParameters);
   const globalUsage = usageProblems(declared.options.check(global, false), 'the arguments before the first role');
   const level = logSetting(global, LOG_LEVEL_OPTION, 'level', LOG_LEVELS, parseLogLevel, DEFAULT_LOG_LEVEL);
   const format = logSetting(global, LOG_FORMAT_OPTION, 'format', LOG_FORMATS, parseLogFormat, DEFAULT_LOG_FORMAT);
   const choices = parseChoices(findValues(global, USE_OPTION).map(({ value }) => value), declared.axes);
 
   // the roles
-  const args: RoleAppArgs = Object.freeze({ globalParameters: global, roles: Object.freeze(withRequired(parsed.args.roles, required)) });
+  const args: RoleAppArgs = Object.freeze({ globalParameters: global, roles: Object.freeze(withRequired(parsed.args.roles.map(frozenRoleArgs), required)) });
   const all = new RolesInfo(available, []);
   const roles: LaunchedRole[] = [];
   const unknown: string[] = [];

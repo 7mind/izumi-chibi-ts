@@ -51,20 +51,22 @@ function isRoleArgs(value: unknown): boolean {
   return typeof role === 'string' && isEntrypointArgs(roleParameters);
 }
 
+/** A copy of arguments that nothing can change. */
+export function frozenArgs(args: EntrypointArgs): EntrypointArgs {
+  return Object.freeze({
+    raw: Object.freeze([...args.raw]),
+    flags: Object.freeze(args.flags.map(({ name }) => Object.freeze({ name }))),
+    values: Object.freeze(args.values.map(({ name, value }) => Object.freeze({ name, value }))),
+    freeArgs: Object.freeze([...args.freeArgs]),
+  });
+}
+
 /**
  * A copy of the arguments of a role that nothing can change: neither whoever gave the original,
  * nor a role that receives the copy in launch after launch.
  */
 export function frozenRoleArgs({ role, roleParameters }: RoleArgs): RoleArgs {
-  return Object.freeze({
-    role,
-    roleParameters: Object.freeze({
-      raw: Object.freeze([...roleParameters.raw]),
-      flags: Object.freeze(roleParameters.flags.map(({ name }) => Object.freeze({ name }))),
-      values: Object.freeze(roleParameters.values.map(({ name, value }) => Object.freeze({ name, value }))),
-      freeArgs: Object.freeze([...roleParameters.freeArgs]),
-    }),
-  });
+  return Object.freeze({ role, roleParameters: frozenArgs(roleParameters) });
 }
 
 /**

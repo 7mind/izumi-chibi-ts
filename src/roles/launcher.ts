@@ -74,6 +74,11 @@ function newJournal(): Journal {
   };
 }
 
+/** Tells whether a value can be awaited, as `await` sees it. */
+function isAwaitable(value: unknown): value is PromiseLike<unknown> {
+  return value !== null && (typeof value === 'object' || typeof value === 'function') && typeof (value as { readonly then?: unknown }).then === 'function';
+}
+
 /** What is decided about a launch before anything is constructed. */
 interface Launch {
   readonly roles: readonly LaunchedRole[];
@@ -166,10 +171,24 @@ export class RoleApp {
     const accepted: AcceptedCommandLine = acceptCommandLine(commandLine, declared, this.definition.requiredRoles ?? []);
     const activation = (this.definition.defaultActivation ?? Activation.empty).with(...accepted.choices);
     const journal = newJournal();
-    const logFailed = (cause: unknown): void => journal.record({ phase: 'log', role: undefined, cause });
-    // The log is best effort: what the function that receives it, or the clock, throws is a failure
-    // of the launch, and changes nothing else of what the launch does.
-    const logger = guardedLogger(createLogger({ level: accepted.logLevel, clock: settings.clock, write: lineWriter(accepted.logFormat, settings.log) }), logFailed);
+    // The log is best effort: what the function that receives it, the clock or the logger of the
+    // application throws is a failure of the launch, the first time only, and changes nothing else
+    // of what the launch does.
+    let logHasFailed = false;
+    const logFailed = (cause: unknown): void => {
+      if (!logHasFailed) {
+        logHasFailed = true;
+        journal.record({ phase: 'log', role: undefined, cause });
+      }
+    };
+    // a function that writes asynchronously says by a rejected promise that it could not
+    const sink = (text: string): void => {
+      const written: unknown = settings.log(text);
+      if (isAwaitable(written)) {
+        Promise.resolve(written).then(undefined, logFailed);
+      }
+    };
+    const logger = guardedLogger(createLogger({ level: accepted.logLevel, clock: settings.clock, write: lineWriter(accepted.logFormat, sink) }), logFailed);
     // a cause is a failure from the moment it is given, whatever the launch does at that moment
     const shutdown = newShutdown(cause => journal.record({ phase: 'shutdown', role: undefined, cause }));
     const module = this.launchModule(

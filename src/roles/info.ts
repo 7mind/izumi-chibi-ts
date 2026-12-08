@@ -126,6 +126,9 @@ function sameDeclaration(role: RoleBinding, declaration: RoleDeclaration): boole
  */
 export function declaredRoles(module: ModuleDef): DeclaredRoles {
   const byId = new Map<string, RoleBinding>();
+  // the roles by the class or token of their key: an application may have thousands of definitions
+  const byIdentity = new Map<object, RoleBinding[]>();
+  const rolesOf = (key: DIKey<unknown>): readonly RoleBinding[] => (byIdentity.get(key.identity) ?? []).filter(role => role.key.equals(key));
   const variants: RoleVariant[] = [];
   const problems: DefinitionProblem[] = [];
   for (const binding of module.bindings) {
@@ -140,7 +143,7 @@ export function declaredRoles(module: ModuleDef): DeclaredRoles {
     }
     const id = declaration.descriptor.id;
     const first = byId.get(id);
-    const sameComponent = [...byId.values()].find(role => role.id !== id && role.key.equals(binding.key));
+    const sameComponent = rolesOf(binding.key).find(role => role.id !== id);
     if (sameComponent !== undefined) {
       problems.push({
         message: `the component ${binding.key} is declared as the role ${JSON.stringify(sameComponent.id)} at ${formatOrigin(sameComponent.origin)} and as the role ${JSON.stringify(id)} at ${formatOrigin(binding.origin)}; one component is one role, under one name`,
@@ -149,6 +152,7 @@ export function declaredRoles(module: ModuleDef): DeclaredRoles {
     } else if (first === undefined) {
       const role = new RoleBinding(declaration.descriptor, declaration.kind, binding.key, binding.origin, declaration.bundled);
       byId.set(id, role);
+      byIdentity.set(binding.key.identity, [...(byIdentity.get(binding.key.identity) ?? []), role]);
       variants.push({ role, binding });
     } else if (!first.key.equals(binding.key)) {
       problems.push({
@@ -165,7 +169,7 @@ export function declaredRoles(module: ModuleDef): DeclaredRoles {
     }
   }
   for (const binding of module.bindings) {
-    const role = binding.kind === 'make' && binding.marker(roleMarker) === undefined ? [...byId.values()].find(candidate => candidate.key.equals(binding.key)) : undefined;
+    const role = binding.kind === 'make' && binding.marker(roleMarker) === undefined ? rolesOf(binding.key)[0] : undefined;
     if (role !== undefined) {
       problems.push({
         message: `the role ${JSON.stringify(role.id)}: its component ${binding.key} has a definition at ${formatOrigin(binding.origin)} that does not declare the role; every definition of the component of a role declares it, with makeTask or makeService`,

@@ -20,7 +20,7 @@ interface RoleTask {
 }
 
 // A service keeps running until the application is stopped: a server, a consumer.
-type StopService = () => void | PromiseLike<void>;
+type StopService = () => unknown; // what it returns is awaited if it is a promise
 interface RoleService {
   start(args: EntrypointArgs, signal: LaunchSignal): void | StopService | PromiseLike<void | StopService>;
 }
@@ -214,10 +214,14 @@ lacks.
 Two of the failures can happen at any moment of a launch. The cause that a component gives to
 `initiate` is a failure from the moment it is given, also when that is while a task runs, while
 the services are stopped or while the components are released; what the launch does next is as
-described under steps 8 to 10. And the log is best effort: what its sink throws never changes what
-the launcher does, so no service is left running and no failure of a role is lost because a line
-could not be written; the first such failure of a launch is reported at its end, the later ones
-are dropped.
+described under steps 8 to 10. And the log is best effort: what its sink throws, or the promise it returns is
+rejected with, never changes what the launcher does, so no service is left running and no failure
+of a role is lost because a line could not be written; the first such failure of a launch is
+reported at its end, whichever logger it came from, and the later ones are dropped.
+
+When a launch ends with the `PlanningError` or the `ProvisioningError` of the core, that error is
+all there is: a cause that was given, or a log that failed, before the components were constructed
+is not reported beside it.
 
 Services are stopped and components released whatever happened to the signal: stop functions and
 releases do not receive it. A signal that is aborted while the last task runs or after it, with no
@@ -230,7 +234,7 @@ service to start, changes nothing: the work was done.
 | `signal` | aborted to ask the launch to end; the roles receive it | nothing from outside ends the launch; the roles receive a signal that is never aborted, made with the `AbortController` of the environment |
 | `output` | a function that receives what the roles print | that is discarded |
 | `colors` | tells the roles that the output shows ANSI colours | no colours |
-| `log` | a function that receives the log of the launcher, a line with its end per call | the log is discarded |
+| `log` | a function that receives the log of the launcher, a line with its end per call; if it returns a promise, a rejection counts like an exception | the log is discarded |
 | `clock` | tells the time of a log record | the time of the system |
 | `exitImmediately` | stops the services as soon as all of them have started | the launch waits as in step 8 |
 
@@ -624,6 +628,9 @@ The behaviour is that of Gore's `docs/roles.md` except for what this table lists
   return keeps the launch from going on, and a service that does not stop keeps it from ending; in
   a program a second signal ends the process.
 - `run` does not keep a process of Node alive while it waits; `runMain` does.
+- A program that is started through `npm run` in a terminal receives one Ctrl-C as two SIGINTs,
+  from the terminal and from npm: the second one ends it while its services are still being
+  stopped. Start it with `node` where that matters.
 - `runMain` does not handle a standard output or a standard error that was closed by its reader or
   cannot be written to: Node reports the failed write (`EPIPE`, `ENOSPC`) as an uncaught error and
   the process ends with the services not stopped.

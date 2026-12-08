@@ -13,7 +13,11 @@ export interface RunOptions {
   readonly output?: (text: string) => void;
   /** Tells that the output is shown where ANSI colours work; `:help` then highlights names. */
   readonly colors?: boolean;
-  /** Receives the log of the launcher, a line with its end per call. Without it the log is discarded. */
+  /**
+   * Receives the log of the launcher, a line with its end per call. Without it the log is
+   * discarded. What it throws, or the rejection of a promise it returns, is a failure of the
+   * launch that is reported at its end and changes nothing else.
+   */
   readonly log?: (text: string) => void;
   /** Tells the time of a log record. Without it the time is that of the system. */
   readonly clock?: () => Date;

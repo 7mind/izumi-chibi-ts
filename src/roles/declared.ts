@@ -83,7 +83,7 @@ export function readDeclared(definition: RoleAppDefinition): Declared {
     const declaredAxis = axes.find(candidate => candidate.name === axis.name);
     if (declaredAxis === undefined) {
       axes.push(axis);
-    } else if (declaredAxis.choices.join('\n') !== axis.choices.join('\n')) {
+    } else if (declaredAxis.choices.length !== axis.choices.length || !axis.choices.every(choice => declaredAxis.choices.includes(choice))) {
       problems.push({ message: `the axis ${axis.name} is declared with the choices [${declaredAxis.choices.join(', ')}] and with [${axis.choices.join(', ')}], by the default activation`, origin: undefined });
     }
   }

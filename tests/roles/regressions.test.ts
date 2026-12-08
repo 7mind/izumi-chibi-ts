@@ -430,3 +430,69 @@ describe('what the document says and the code did not', () => {
     expect(closed).toEqual(['closed']);
   });
 });
+
+describe('what the check of the corrections found', () => {
+  const Repo = Axis.of('repo', ['prod', 'dummy']);
+
+  // the choices were compared as a text: the same choices in another order were "different"
+  it('takes an axis of the default activation that lists the choices of the module in another order', async () => {
+    const Reordered = Axis.of('repo', ['dummy', 'prod']);
+    const fixture = new Fixture().task('t').with(module => module.make(String).named('db').tagged(Repo, 'prod').from().value('postgres'));
+    const app = fixture.app({ defaultActivation: Activation.of(Reordered.is('dummy')) });
+    expect(app.check().ok).toBe(true);
+    const { log } = await launched(app, [':t']);
+    expect(log).toContain('activation={repo:dummy}');
+    // the same number of choices is not the same choices
+    const Other = Axis.of('repo', ['prod', 'staging']);
+    expect(() => fixture.app({ defaultActivation: Activation.of(Other.is('prod')) }).check()).toThrow(/the axis repo is declared with the choices \[prod, dummy\] and with \[prod, staging\]/);
+  });
+
+  // the logger of the launcher and the guard of the logger of the application each reported their first failure
+  it('reports one failure of the log per launch, whichever logger failed first', async () => {
+    const fixture = new Fixture().with(module => module.append(bundledRoles)).service('a');
+    fixture.with(module => module.make(Logger).from().value(createLogger({
+      level: 'info',
+      clock: () => TEST_TIME,
+      write: () => {
+        throw new Error('the logger of the application failed');
+      },
+    })));
+    const { error } = await failed(fixture.app(), [':all-roles'], {
+      log: () => {
+        throw new Error('the sink of the launcher failed');
+      },
+    });
+    expect(fixture.journal.events).toEqual(['start a()', 'stop a']);
+    expect(phases(error)).toEqual(['log']);
+    expect(error.message).toBe('the log of the launch could not be written: Error: the sink of the launcher failed');
+  });
+
+  it('counts a function that returns a rejected promise as a log that cannot be written', async () => {
+    const fixture = new Fixture().service('a');
+    const { error } = await failed(fixture.app(), [':a'], { log: (async () => { throw new Error('append failed'); }) as never });
+    expect(fixture.journal.events).toEqual(['start a()', 'stop a']);
+    expect(phases(error)).toEqual(['log']);
+    expect(error.message).toBe('the log of the launch could not be written: Error: append failed');
+  });
+
+  it('gives a role arguments that it cannot change, whether the command line named it or the application requires it', async () => {
+    const fixture = new Fixture();
+    fixture.with(module => makeTask(module, Task, descriptor('t')).from().func([], () => new Task('t', fixture.journal, args => {
+      (args.freeArgs as string[]).length = 0;
+    })));
+    const named = await failed(fixture.app(), [':t', 'a', 'b']);
+    const required = await failed(fixture.app({ requiredRoles: [{ role: 't', roleParameters: { ...EMPTY_ARGS, freeArgs: ['a', 'b'] } }] }), []);
+    expect([named.error, required.error].map(error => phases(error))).toEqual([['task:t'], ['task:t']]);
+    expect(String((named.error as LaunchError).cause)).toMatch(/^TypeError: Cannot /);
+  });
+
+  it('reads the roles of an application that has hundreds of them', () => {
+    const journal = new Fixture().journal;
+    let module = new ModuleDef();
+    for (let i = 0; i < 300; i++) {
+      module = makeTask(module, Task, descriptor(`t${i}`)).named(`t${i}`).from().func([], () => new Task(`t${i}`, journal));
+    }
+    const app = new RoleApp({ module });
+    expect(app.check({ roles: 't0 t299' }).ok).toBe(true);
+  });
+});
