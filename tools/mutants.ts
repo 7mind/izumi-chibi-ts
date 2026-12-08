@@ -64,7 +64,7 @@ const MUTANTS: readonly Mutant[] = [
   { name: 'definitions: a local dependency of a subcontext may not be bound by its module', file: 'src/distage/dsl/module.ts', find: '    if (bound !== undefined) {', replace: '    if (false as boolean) {' },
   { name: 'keys: the empty activation cannot be changed', file: `${MODEL}/axis.ts`, find: 'new Activation(Object.freeze([]))', replace: 'new Activation([])' },
   { name: 'execution: releases run in the reverse order of the plan', file: `${RUNTIME}/locator.ts`, find: 'a.step !== b.step ? b.step - a.step : b.call - a.call', replace: 'a.step !== b.step ? a.step - b.step : a.call - b.call' },
-  { name: 'execution: every release runs when one fails', file: `${RUNTIME}/locator.ts`, find: "    } catch (cause) {\n      failures.push({ key, cause });\n    }\n  }\n  return failures;\n}\n\n/** Runs every release in order without waiting", replace: "    } catch (cause) {\n      failures.push({ key, cause });\n      break;\n    }\n  }\n  return failures;\n}\n\n/** Runs every release in order without waiting" },
+  { name: 'execution: every release runs when one fails', file: `${RUNTIME}/locator.ts`, find: "    } catch (cause) {\n      failures.push({ key, cause });\n    }\n  }\n  state.released = true;\n  return failures;\n}\n\n/** Runs every release in order without waiting", replace: "    } catch (cause) {\n      failures.push({ key, cause });\n      break;\n    }\n  }\n  state.released = true;\n  return failures;\n}\n\n/** Runs every release in order without waiting" },
   { name: 'execution: closing twice releases once', file: `${RUNTIME}/locator.ts`, find: '  const releases = state.releases.splice(0);', replace: '  const releases = state.releases.slice();' },
   { name: 'execution: after a failure nothing new is started', file: `${RUNTIME}/execute.ts`, find: '          if (failures.length === 0) {\n            for (const dependent', replace: '          if (true as boolean) {\n            for (const dependent' },
   { name: 'execution: what is running is awaited before releasing', file: `${RUNTIME}/execute.ts`, find: '    const settle = (): void => {\n      if (running > 0) {\n        return;\n      }', replace: '    const settle = (): void => {\n      if (running > 0 && failures.length === 0) {\n        return;\n      }' },
@@ -74,7 +74,7 @@ const MUTANTS: readonly Mutant[] = [
   { name: 'execution: run releases after a failure of the function', file: `${RUNTIME}/execute.ts`, find: '  } catch (error) {\n    closeSyncAfter(locator, error);\n    throw error;\n  }', replace: '  } catch (error) {\n    throw error;\n  }' },
   { name: 'execution: the local dependencies of a subcontext must be given', file: `${RUNTIME}/execute.ts`, find: '      if (!preset.has(step.key)) {', replace: '      if (false as boolean) {' },
   // ---- lifecycles ----
-  { name: 'functoid: a mapped resource is released when the mapping fails', file: `${MODEL}/provider.ts`, find: '        } catch (error) {\n          return releaseAndRethrow(acquired.release, error);\n        }', replace: '        } catch (error) {\n          throw error;\n        }' },
+  { name: 'functoid: a mapped resource is released when the mapping fails', file: `${MODEL}/provider.ts`, find: '      } catch (error) {\n        return releaseAndRethrow(acquired.release, error);\n      }', replace: '      } catch (error) {\n        throw error;\n      }' },
   { name: 'lifecycle: a mapped lifecycle releases the original', file: `${MODEL}/lifecycle.ts`, find: '          return { value: fn(acquired.value), release: acquired.release };', replace: '          return { value: fn(acquired.value), release: undefined };' },
   { name: 'lifecycle: a chained lifecycle releases the inner value first', file: `${MODEL}/lifecycle.ts`, find: 'releaseBoth(inner.release, outer.release)', replace: 'releaseBoth(outer.release, inner.release)' },
   { name: 'lifecycle: the outer value is released when the inner acquisition fails', file: `${MODEL}/lifecycle.ts`, find: 'inner.then(combine, error => releaseAndRethrow(outer.release, error))', replace: 'inner.then(combine)' },
@@ -91,12 +91,16 @@ function main(words: readonly string[]): number {
     return 2;
   }
   // every mutant must apply before anything is run: a list that no longer matches the sources is a defect of the list
+  let stale = 0;
   for (const mutant of selected) {
     const occurrences = readFileSync(mutant.file, 'utf8').split(mutant.find).length - 1;
     if (occurrences !== 1) {
       console.error(`${mutant.name}: the text to change occurs ${occurrences} times in ${mutant.file}, expected once`);
-      return 2;
+      stale++;
     }
+  }
+  if (stale > 0) {
+    return 2;
   }
   console.error('the unchanged sources ...');
   if (!run([])) {
