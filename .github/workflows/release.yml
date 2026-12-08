@@ -41,12 +41,16 @@ jobs:
       - name: Publish to npm
         run: nix develop --command npm publish --provenance --access public
 
+      # The published package as one file. The loose files of the build cannot be attached: the
+      # assets of a release have no directories, and several of those files share a name.
+      - name: Pack the package for the release
+        run: nix develop --command npm pack
+
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
-          files: |
-            dist/**/*.js
-            dist/**/*.d.ts
+          fail_on_unmatched_files: true
+          files: '*.tgz'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
