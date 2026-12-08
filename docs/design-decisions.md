@@ -43,7 +43,10 @@ dropped.
 `resource`, `lifecycle` and `modify(...).by` against their functions. There is no reflection
 metadata and no build plugin. A class that takes parameters and has no description is refused: in
 0.0.7 it was constructed with `undefined`. A subclass does not inherit the description of its
-parent, because its constructor may differ; it states its own.
+parent, because its constructor may differ; it states its own. The check counts the parameters
+that the engine reports (`Function.length`), which stops at the first parameter with a default
+value: a constructor like `(options = {}, repository: Repository)` looks as if it took nothing.
+Describe such a class; nothing at run time can see its parameters.
 
 **9. Mistakes are reported as early as they can be known.** What one call shows throws a
 `DefinitionError` at that call. What needs the whole module (two axes of one name with different
@@ -52,7 +55,9 @@ choices) is reported by `validate`, `plan`, `verify` and `run`. What needs an ac
 
 **10. A definition knows where it was written.** The position comes from a stack trace that is cut
 above the DSL function the user called (`Error.captureStackTrace`), so it does not depend on file
-names or on how the library is bundled. Engines without that function give no position.
+names or on how the library is bundled. Engines without that function, and programs that replace
+the formatting of stack traces by something that is not text, give no position. The file is
+named as the engine names it: a `file:` URL for an ES module of Node.
 
 ## Planning
 
@@ -85,6 +90,16 @@ that returns a promise: storing the promise as the component, as 0.0.7 did, hand
 a promise where it expects a value. `produceAsync` awaits. Both use the same code for arguments,
 releases and subcontexts.
 
+What is awaited is what a function returns (`func`, `resource`, `lifecycle`, `modify`, a mapped
+functoid): a promise, and like `await`, anything with a `then` method. A component that is bound
+with `value`, constructed by `type` or referred to is never awaited, whatever it is, so both
+executors give the same component for it.
+
+When `produce` meets a promise, the provider that returned it is still running and may be using
+what was acquired before it. Nothing is released under it: the call fails at once, and when the
+promise settles, what it acquired and everything before it is released in the usual order. The
+failures of those late releases cannot be reported, because the call has returned.
+
 **18. `produceAsync` runs independent steps at once**, as 0.0.7 did, and the elements of a set as
 well. After a failure it starts nothing new, waits for what is running, and only then releases and
 reports: a provider that is still running must not have its dependencies released under it.
@@ -99,7 +114,13 @@ asynchronous steps happened to finish is not.
 
 **21. `close()` is asynchronous and `closeSync()` exists.** Releases are often asynchronous even
 when construction is not. `closeSync` reports an asynchronous release as a failure instead of
-leaving it unobserved silently.
+leaving it unobserved silently, and refuses to run while a `close()` is in progress. The same
+holds inside `produce`: a release that a failure sets off and that turns out to be asynchronous
+is listed among the failed releases as not awaited.
+
+**21a. A failure never hides another.** When a lifecycle fails after it acquired something
+(`map`, `flatMap`, a mapped functoid, `use`), what it acquired is released; if that release fails
+too, both errors are reported together in one `AggregateError`.
 
 **22. `run` is synchronous and `runAsync` asynchronous**, like `produce` and `produceAsync`.
 `run` refuses a function that returns a promise, because it would release the components while

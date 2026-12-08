@@ -96,7 +96,25 @@ const injector = new Injector();
 export const ran: string = injector.run(module, [Database, Logger], (db, log) => { log.log('x'); return db.query('1'); });
 export const ranLater: Promise<string> = injector.runAsync(module, [Database], async db => db.query('1'), { activation: Activation.of(Repo.is('prod')) });
 
+// a class that merely looks like the wrapper of a primitive is itself
+class Flag {
+  constructor(readonly on: boolean) {}
+  valueOf(): boolean {
+    return this.on;
+  }
+}
+class Label extends String {}
+export const flagKey: DIKey<Flag> = DIKey.of(Flag);
+export const labelKey: DIKey<Label> = DIKey.of(Label);
+export const flags: ModuleDef = new ModuleDef().make(Flag).from().value(new Flag(true)).make(Label).from().type(Label);
+export const text: DIKey<string> = DIKey.of(String);
+export const big: DIKey<bigint> = DIKey.of(BigInt);
+export const sym: DIKey<symbol> = DIKey.of(Symbol);
+
 // ---- what must not compile ----
+
+// @ts-expect-error a Flag is not a boolean
+new ModuleDef().make(Flag).from().value(true);
 
 // @ts-expect-error the keys are in the wrong order
 @Reflected(Logger, Database)

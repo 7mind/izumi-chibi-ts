@@ -8,19 +8,30 @@
  */
 import { isPromiseLike } from '../model/async.js';
 import type { Binding } from '../model/binding.js';
-import { DistageError, ProvisioningError, type ProvisioningFailure, ReleaseError } from '../model/errors.js';
+import { DistageError, ProvisioningError, type ProvisioningFailure, type ReleaseFailure, ReleaseError } from '../model/errors.js';
 import type { DIKey, KeyMap } from '../model/key.js';
-import type { Acquired } from '../model/lifecycle.js';
+import { type Acquired, PendingRelease } from '../model/lifecycle.js';
 import type { Provider } from '../model/provider.js';
 import type { Plan, PlanStep } from '../planner/plan.js';
 import { Locator, type LocatorState, newLocatorState, releaseAll, releaseAllSync } from './locator.js';
 import { Subcontext } from './subcontext.js';
+
+/** A provider of the synchronous driver that returned a promise, with the place of its call. */
+interface LateArrival {
+  readonly promise: PromiseLike<Acquired<unknown>>;
+  readonly step: number;
+  readonly call: number;
+}
 
 /** The failure of one provider call. */
 class CallFailure {
   constructor(
     readonly binding: Binding | undefined,
     readonly cause: unknown,
+    /** synchronous driver only: the provider is still running */
+    readonly late: LateArrival | undefined,
+    /** synchronous driver only: a release that the failure started is still running */
+    readonly unawaited: boolean,
   ) {}
 }
 
@@ -86,16 +97,24 @@ function subcontextOf(execution: Execution, step: PlanStep): unknown {
 
 // ---- the synchronous driver ----
 
-/** A promise where none can be awaited: whatever it acquires is released when it arrives. */
-function discard(late: PromiseLike<Acquired<unknown>>): void {
-  late.then(
-    acquired => {
-      if (acquired.release !== undefined) {
-        Promise.resolve().then(acquired.release).then(undefined, () => undefined);
-      }
-    },
-    () => undefined,
-  );
+const NOT_AWAITED = 'is asynchronous and was not awaited: use produceAsync or runAsync';
+
+/**
+ * A provider that returned a promise where none can be awaited is still running, and may be using
+ * what was acquired before it. Nothing is released under it: when it settles, what it acquired and
+ * everything before it is released in the usual order. The failures of those releases have nowhere
+ * to go: the call that could have reported them has returned.
+ */
+function releaseAfter(execution: Execution, key: DIKey<unknown>, late: LateArrival): void {
+  Promise.resolve(late.promise)
+    .then(
+      acquired => {
+        record(execution, late.step, late.call, key, acquired);
+      },
+      (error: unknown) => (error instanceof PendingRelease ? error.failures : undefined),
+    )
+    .then(() => releaseAll(execution.state))
+    .then(undefined, () => undefined);
 }
 
 function callSync(execution: Execution, step: number, call: number, key: DIKey<unknown>, binding: Binding, current: { readonly value: unknown } | undefined): unknown {
@@ -104,11 +123,12 @@ function callSync(execution: Execution, step: number, call: number, key: DIKey<u
   try {
     acquired = provider.acquire(argumentsOf(execution, binding, provider, current));
   } catch (cause) {
-    throw new CallFailure(binding, cause);
+    // a release that the failure started and that is asynchronous cannot be awaited here
+    throw cause instanceof PendingRelease ? new CallFailure(binding, cause.cause, undefined, true) : new CallFailure(binding, cause, undefined, false);
   }
   if (isPromiseLike(acquired)) {
-    discard(acquired);
-    throw new CallFailure(binding, new DistageError(`the provider of ${key} returned a promise: use produceAsync or runAsync`));
+    const cause = new DistageError(`the provider of ${key} returned a promise: use produceAsync or runAsync; what was acquired so far is released when that promise settles`);
+    throw new CallFailure(binding, cause, { promise: acquired, step, call }, false);
   }
   return record(execution, step, call, key, acquired);
 }
@@ -141,7 +161,14 @@ export function executeSync(plan: Plan, parent: Locator | undefined, preset: Key
       const failure: ProvisioningFailure = thrown instanceof CallFailure
         ? { key: step.key, binding: thrown.binding, cause: thrown.cause }
         : { key: step.key, binding: undefined, cause: thrown };
-      throw new ProvisioningError([failure], releaseAllSync(execution.state));
+      if (thrown instanceof CallFailure && thrown.late !== undefined) {
+        releaseAfter(execution, step.key, thrown.late);
+        throw new ProvisioningError([failure], []);
+      }
+      const unawaited: ReleaseFailure[] = thrown instanceof CallFailure && thrown.unawaited
+        ? [{ key: step.key, cause: new DistageError(`the release of ${step.key} ${NOT_AWAITED}`) }]
+        : [];
+      throw new ProvisioningError([failure], [...unawaited, ...releaseAllSync(execution.state)]);
     }
   }
   return execution.locator;
@@ -149,38 +176,43 @@ export function executeSync(plan: Plan, parent: Locator | undefined, preset: Key
 
 // ---- the asynchronous driver ----
 
-async function callAsync(execution: Execution, step: number, call: number, key: DIKey<unknown>, binding: Binding, current: { readonly value: unknown } | undefined): Promise<unknown> {
+/** A component on its way through asynchronous code: a promise would adopt a component that has a `then`. */
+interface Made {
+  readonly value: unknown;
+}
+
+async function callAsync(execution: Execution, step: number, call: number, key: DIKey<unknown>, binding: Binding, current: Made | undefined): Promise<Made> {
   const provider = binding.provider as Provider;
   let acquired: Acquired<unknown>;
   try {
     acquired = await provider.acquire(argumentsOf(execution, binding, provider, current));
   } catch (cause) {
-    throw new CallFailure(binding, cause);
+    throw new CallFailure(binding, cause instanceof PendingRelease ? await cause.outcome() : cause, undefined, false);
   }
-  return record(execution, step, call, key, acquired);
+  return { value: record(execution, step, call, key, acquired) };
 }
 
 async function runStepAsync(execution: Execution, index: number, step: PlanStep): Promise<void> {
-  let value: unknown;
+  let made: Made;
   if (step.kind === 'make') {
     const binding = step.binding as Binding;
-    value = binding.subcontext === undefined ? await callAsync(execution, index, 0, step.key, binding, undefined) : subcontextOf(execution, step);
+    made = binding.subcontext === undefined ? await callAsync(execution, index, 0, step.key, binding, undefined) : { value: subcontextOf(execution, step) };
     for (const [m, modification] of step.modifications.entries()) {
-      value = await callAsync(execution, index, m + 1, step.key, modification, { value });
+      made = await callAsync(execution, index, m + 1, step.key, modification, made);
     }
   } else if (step.kind === 'set') {
     // the elements do not depend on each other: they are made at once and collected in their order
-    const settled = await Promise.allSettled(step.elements.map(async (element, e) =>
-      element.weak === undefined ? callAsync(execution, index, e, step.key, element, undefined) : lookup(execution, element.weak)));
+    const settled = await Promise.allSettled(step.elements.map(async (element, e): Promise<Made> =>
+      element.weak === undefined ? callAsync(execution, index, e, step.key, element, undefined) : { value: lookup(execution, element.weak) }));
     const failures = settled.flatMap(result => (result.status === 'rejected' ? [result.reason as unknown] : []));
     if (failures.length > 0) {
       throw failures;
     }
-    value = new Set(settled.map(result => (result as PromiseFulfilledResult<unknown>).value));
+    made = { value: new Set(settled.map(result => (result as PromiseFulfilledResult<Made>).value.value)) };
   } else {
     return;
   }
-  execution.state.instances[index] = value;
+  execution.state.instances[index] = made.value;
   execution.state.present[index] = true;
 }
 
@@ -219,7 +251,7 @@ export function executeAsync(plan: Plan, parent: Locator | undefined, preset: Ke
       failures.sort((a, b) => a.step - b.step);
       releaseAll(execution.state).then(cleanup => {
         reject(new ProvisioningError(failures.map(({ key, binding, cause }) => ({ key, binding, cause })), cleanup));
-      });
+      }).then(undefined, reject);
     };
     const start = (index: number): void => {
       const step = steps[index] as PlanStep;

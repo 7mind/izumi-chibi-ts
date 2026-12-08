@@ -206,7 +206,7 @@ describe('resources', () => {
 
 describe('the synchronous executor', () => {
   // 0.0.7 stored the promise as the component
-  it('refuses a provider that returns a promise, releases what it acquired, and releases the late arrival', async () => {
+  it('refuses a provider that returns a promise, and releases everything once that promise has settled', async () => {
     const log: string[] = [];
     const A = DIKey.token<string>('A');
     const B = DIKey.token<string>('B');
@@ -219,9 +219,10 @@ describe('the synchronous executor', () => {
     expect(String(failure.key)).toBe('B');
     expect(failure.binding).toBe(module.bindings[1]);
     expect(String(failure.cause)).toMatch(/the provider of B returned a promise: use produceAsync or runAsync/);
-    expect(log).toEqual(['release A']);
+    // the provider is still running and may be using A
+    expect(log).toEqual([]);
     await flush();
-    expect(log).toEqual(['release A', 'release ab']);
+    expect(log).toEqual(['release ab', 'release A']);
   });
 
   it('reports the key, the binding and the cause of a failure', () => {

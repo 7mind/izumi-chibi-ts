@@ -10,6 +10,6 @@ connected to users
 disconnected from users
 Report: no data
 connecting to users
-DistageError: the provider of Users returned a promise: use produceAsync or runAsync
+DistageError: the provider of Users returned a promise: use produceAsync or runAsync; what was acquired so far is released when that promise settles
 connected to users
 disconnected from users

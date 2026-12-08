@@ -44,12 +44,15 @@ export class Binding {
     readonly subcontext: SubcontextDefinition | undefined,
     /** Where the binding was written. */
     readonly origin: Origin | undefined,
-    /** The annotations of the binding; see {@link Marker}. */
-    readonly markers: ReadonlyMap<Marker<unknown>, unknown>,
+    markers: ReadonlyMap<Marker<unknown>, unknown>,
   ) {
+    this.markers = new Map(markers);
     Object.freeze(tags);
     Object.freeze(this);
   }
+
+  /** The annotations of the binding; see {@link Marker}. */
+  readonly markers: ReadonlyMap<Marker<unknown>, unknown>;
 
   /** The value of a marker, or undefined when the binding does not carry it. */
   marker<T>(marker: Marker<T>): T | undefined {

@@ -129,8 +129,13 @@ export interface ReleaseFailure {
   readonly cause: unknown;
 }
 
-function describeCause(cause: unknown): string {
-  return cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause);
+/** Says what a thrown value is. It never throws, whatever the value: it is used while errors are made. */
+export function describeCause(cause: unknown): string {
+  try {
+    return cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause);
+  } catch {
+    return Object.prototype.toString.call(cause);
+  }
 }
 
 /**

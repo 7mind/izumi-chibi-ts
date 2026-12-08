@@ -20,10 +20,12 @@ export interface LocatorState {
   readonly releases: Release[];
   closing: Promise<void> | undefined;
   closed: boolean;
+  /** every release has run */
+  released: boolean;
 }
 
 export function newLocatorState(steps: number): LocatorState {
-  return { instances: new Array<unknown>(steps), present: new Array<boolean>(steps).fill(false), releases: [], closing: undefined, closed: false };
+  return { instances: new Array<unknown>(steps), present: new Array<boolean>(steps).fill(false), releases: [], closing: undefined, closed: false, released: false };
 }
 
 /** The releases of a state, last acquired first by the order of the plan; the state is left without them. */
@@ -43,6 +45,7 @@ export async function releaseAll(state: LocatorState): Promise<ReleaseFailure[]>
       failures.push({ key, cause });
     }
   }
+  state.released = true;
   return failures;
 }
 
@@ -62,6 +65,7 @@ export function releaseAllSync(state: LocatorState): ReleaseFailure[] {
       failures.push({ key, cause });
     }
   }
+  state.released = true;
   return failures;
 }
 
@@ -136,6 +140,9 @@ export class Locator {
 
   /** {@link close} for locators whose releases are all synchronous. */
   closeSync(): void {
+    if (this.state.closing !== undefined && !this.state.released) {
+      throw new DistageError('distage: the locator is being closed asynchronously: await close()');
+    }
     const failures = releaseAllSync(this.state);
     if (failures.length > 0) {
       throw new ReleaseError(failures);

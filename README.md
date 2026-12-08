@@ -229,6 +229,8 @@ of three places, all checked against the constructor by the compiler:
 Projects on legacy decorators can name a parameter with `@Id('name')` instead of naming the key in
 `@Reflected`. A class without a description is accepted only if neither its constructor nor that
 of an ancestor takes parameters; otherwise it is refused rather than constructed with `undefined`.
+(The check sees what `Function.length` reports: parameters after one with a default value are
+invisible to it. Describe such a class.)
 
 ## Axes and activations
 
@@ -318,7 +320,8 @@ specification, with the differences from Scala distage.
 
 `injector.plan(module, roots, { activation })` returns a `Plan` and runs nothing. A plan lists its
 steps in an order of execution, prints itself (`toString()`), renders to Graphviz (`toDot()`) and
-can be executed any number of times.
+can be executed any number of times. A plan made while an axis is open marks the steps whose
+binding was the only candidate and is tagged with that axis.
 
 When the roots cannot be planned, the `PlanningError` lists *every* defect, each with the path
 from a root and the definitions involved:
@@ -347,6 +350,10 @@ there are no proxies.
 | `injector.produceAsync(...)` | the same for plans with asynchronous providers |
 | `injector.run(module, [A, B], (a, b) => ..., options)` | plans, produces, calls the function, releases everything, returns the result |
 | `injector.runAsync(...)` | the same; awaits providers, the function and the releases |
+
+What a function returns is awaited by `produceAsync` if it is a promise or, as `await` does, has a
+`then` method. A component that is bound with `value`, made by `type` or referred to is never
+awaited, so a component may itself be a promise.
 
 A locator gives components by key (`get`, `find`, `has`, `keys`) and owns them:
 `await locator.close()` releases what was acquired in the reverse order of the plan and runs every
@@ -416,7 +423,7 @@ connected to users
 disconnected from users
 Report: no data
 connecting to users
-DistageError: the provider of Users returned a promise: use produceAsync or runAsync
+DistageError: the provider of Users returned a promise: use produceAsync or runAsync; what was acquired so far is released when that promise settles
 connected to users
 disconnected from users
 ```
@@ -557,8 +564,10 @@ result of select 2
 ```
 
 What the module of a subcontext does not bind is taken from the module around it. The keys named
-with `localDependency` are supplied with every run through `provide`. `runAsync` is `run` for
-subcontexts with asynchronous providers, functions or releases.
+with `localDependency` are supplied with every run through `provide`; the module of the subcontext
+must not bind them. `runAsync` is `run` for subcontexts with asynchronous providers, functions or
+releases. A component of a subcontext may depend on the subcontext itself; two subcontexts that
+depend on each other are a dependency cycle.
 
 ## Verification
 
@@ -575,6 +584,7 @@ under some of them, each with an activation that shows it. The example under
   alternatives for every choice. They make the result not ok unless `allowUnused: true`.
 - A search that ran out of its `budget` is `incomplete` and not ok: it says nothing about what it
   did not examine.
+- At least one root is needed: without roots nothing is reached.
 - `result.orThrow()` throws a `VerificationError` unless the result is ok: one line in a test
   checks the wiring of an application for all its configurations.
 

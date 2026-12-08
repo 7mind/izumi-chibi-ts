@@ -96,7 +96,7 @@ export function normalisePoints(points: readonly AxisPoint[], what: string): rea
  * choice is left open; planning succeeds as long as no decision depends on it.
  */
 export class Activation {
-  static readonly empty: Activation = new Activation([]);
+  static readonly empty: Activation = new Activation(Object.freeze([]));
 
   private constructor(readonly points: readonly AxisPoint[]) {
     Object.freeze(this);

@@ -91,9 +91,9 @@ describe('a lifecycle', () => {
     const boom = new Error('boom');
     expect(await rejection(() => lifecycle.use(() => { throw boom; }))).toBe(boom);
     expect(log).toEqual(['acquire', 'release 2']);
-    // the error of the function is the one that is thrown when the release fails as well
+    // when the release fails as well, both errors are thrown together
     const stuck = Lifecycle.make(() => 1, () => { throw new Error('stuck'); });
-    expect(await rejection(() => stuck.use(() => { throw boom; }))).toBe(boom);
+    expect(((await rejection(() => stuck.use(() => { throw boom; }))) as AggregateError).errors).toEqual([boom, new Error('stuck')]);
     expect(await rejection(() => stuck.use(() => 1))).toEqual(new Error('stuck'));
     expect(await Lifecycle.pure(5).use(n => n + 1)).toBe(6);
   });

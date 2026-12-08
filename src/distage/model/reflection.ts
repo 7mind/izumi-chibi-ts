@@ -96,7 +96,8 @@ export function constructorDependencies(cls: Function): readonly DIKey<unknown>[
       fail(`the constructor of ${className(cls)} takes ${cls.length} parameters and is not described: add @Reflected(...) to the class, call ApplyReflection, or list the keys at the binding`);
     }
     for (let parent: unknown = Object.getPrototypeOf(cls); typeof parent === 'function' && parent !== Function.prototype; parent = Object.getPrototypeOf(parent)) {
-      if (parent.length > 0 || Object.hasOwn(parent, DEPENDENCIES)) {
+      const described = Object.hasOwn(parent, DEPENDENCIES) ? (parent as Described)[DEPENDENCIES] : undefined;
+      if (parent.length > 0 || (described !== undefined && described.length > 0)) {
         fail(`${className(cls)} extends ${className(parent)}, whose constructor takes parameters, and does not describe its own: add @Reflected(...) to ${className(cls)}, or list the keys at the binding`);
       }
     }

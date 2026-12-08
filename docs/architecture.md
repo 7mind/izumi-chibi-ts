@@ -15,7 +15,7 @@ values that are passed along: no registry of keys, no table of classes, no singl
 | Directory | Content | May import |
 | --- | --- | --- |
 | `src/distage/solver` | The activation semantics on integers: `problem.ts` (the input, validated and indexed), `solve.ts` (the selection rule `resolve`, the walk from the roots, weak references), `verify.ts` (the exact verifier), `heap.ts` | nothing |
-| `src/distage/model` | The values of the public API: keys, axes and activations, bindings, providers and functoids, lifecycles, the description of constructors, errors, origins | `model` |
+| `src/distage/model` | The values of the public API: keys, axes and activations, bindings, providers and functoids, lifecycles, the description of constructors, errors, origins | `model`; the types `ModuleDef` and `Subcontext`, which a binding and a key mention |
 | `src/distage/dsl` | `ModuleDef` and the steps of the DSL | `model` |
 | `src/distage/planner` | `compile.ts` translates a module into a problem and the answer back into a `Plan` or into issues; `plan.ts`; `verification.ts` | `model`, `dsl` (types), `solver` |
 | `src/distage/runtime` | `execute.ts` (the two drivers), `locator.ts`, `subcontext.ts` | `model`, `planner` (types) |
@@ -25,6 +25,10 @@ values that are passed along: no registry of keys, no table of classes, no singl
 
 Only `src/roles` uses Node APIs (signals, the process, the console). Everything else needs ES2022
 and nothing more: `tsconfig.build.json` compiles the sources without the types of Node.
+
+A module is copied by every step of the DSL, so a chain of n definitions costs n²/2 copies of a
+reference: 5,000 definitions in one chain take about a second, 20,000 about twenty. Modules of
+that size are better built from parts with `append`.
 
 ## The solver
 

@@ -16,6 +16,10 @@ function plain(value: unknown): Acquired<unknown> {
   return { value, release: undefined };
 }
 
+function provider(dependencies: readonly DIKey<unknown>[], description: string, acquire: Provider['acquire']): Provider {
+  return Object.freeze({ dependencies: Object.freeze([...dependencies]), description, acquire });
+}
+
 function describeFunction(kind: string, fn: Function): string {
   return fn.name === '' ? kind : `${kind} ${fn.name}`;
 }
@@ -39,21 +43,21 @@ function checkArity(what: string, fn: Function, dependencies: readonly DIKey<unk
 
 export function valueProvider(value: unknown): Provider {
   const acquired = plain(value);
-  return { dependencies: [], description: 'value', acquire: () => acquired };
+  return provider([], 'value', () => acquired);
 }
 
 export function functionProvider(dependencies: readonly DIKey<unknown>[], fn: (...args: never) => unknown): Provider {
   const what = describeFunction('function', fn);
   checkArity(what, fn, dependencies);
   const call = fn as (...args: readonly unknown[]) => unknown;
-  return { dependencies, description: withDependencies(what, dependencies), acquire: args => mapMaybeAsync(call(...args), plain) };
+  return provider(dependencies, withDependencies(what, dependencies), args => mapMaybeAsync(call(...args), plain));
 }
 
 export function classProvider(cls: new (...args: never) => unknown, dependencies: readonly DIKey<unknown>[]): Provider {
   const what = describeFunction('class', cls);
   checkArity(what, cls, dependencies);
   const construct = cls as new (...args: readonly unknown[]) => unknown;
-  return { dependencies, description: withDependencies(what, dependencies), acquire: args => plain(new construct(...args)) };
+  return provider(dependencies, withDependencies(what, dependencies), args => plain(new construct(...args)));
 }
 
 export function resourceProvider(
@@ -68,44 +72,36 @@ export function resourceProvider(
   }
   const call = acquire as (...args: readonly unknown[]) => unknown;
   const free = release as (value: unknown) => unknown;
-  return {
-    dependencies,
-    description: withDependencies(what, dependencies),
-    acquire: args => mapMaybeAsync(call(...args), value => ({ value, release: () => free(value) })),
-  };
+  return provider(dependencies, withDependencies(what, dependencies), args => mapMaybeAsync(call(...args), value => ({ value, release: () => free(value) })));
 }
 
 export function lifecycleProvider(dependencies: readonly DIKey<unknown>[], fn: (...args: never) => Lifecycle<unknown> | PromiseLike<Lifecycle<unknown>>): Provider {
   const what = describeFunction('lifecycle', fn);
   checkArity(what, fn, dependencies);
   const call = fn as (...args: readonly unknown[]) => Lifecycle<unknown> | PromiseLike<Lifecycle<unknown>>;
-  return { dependencies, description: withDependencies(what, dependencies), acquire: args => mapMaybeAsync(call(...args), lifecycle => lifecycle.acquire()) };
+  return provider(dependencies, withDependencies(what, dependencies), args => mapMaybeAsync(call(...args), lifecycle => lifecycle.acquire()));
 }
 
 /** The component of another key. */
 export function referenceProvider(target: DIKey<unknown>, what: string): Provider {
-  return { dependencies: [target], description: `${what} ${target}`, acquire: args => plain(args[0]) };
+  return provider([target], `${what} ${target}`, args => plain(args[0]));
 }
 
 /**
  * The provider whose result is passed through a function; the release is that of the original,
  * and it runs at once when the function fails: nobody else would ever run it.
  */
-export function mappedProvider(provider: Provider, fn: (value: never) => unknown): Provider {
+export function mappedProvider(original: Provider, fn: (value: never) => unknown): Provider {
   const call = fn as (value: unknown) => unknown;
-  return {
-    dependencies: provider.dependencies,
-    description: provider.description,
-    acquire: args =>
-      mapMaybeAsync(provider.acquire(args), acquired => {
-        const mapped = (value: unknown): Acquired<unknown> => ({ value, release: acquired.release });
-        let result: unknown;
-        try {
-          result = call(acquired.value);
-        } catch (error) {
-          return releaseAndRethrow(acquired.release, error);
-        }
-        return isPromiseLike(result) ? result.then(mapped, error => releaseAndRethrow(acquired.release, error)) : mapped(result);
-      }),
-  };
+  return provider(original.dependencies, original.description, args =>
+    mapMaybeAsync(original.acquire(args), acquired => {
+      const mapped = (value: unknown): Acquired<unknown> => ({ value, release: acquired.release });
+      let result: unknown;
+      try {
+        result = call(acquired.value);
+      } catch (error) {
+        return releaseAndRethrow(acquired.release, error);
+      }
+      return isPromiseLike(result) ? result.then(mapped, error => releaseAndRethrow(acquired.release, error)) : mapped(result);
+    }));
 }

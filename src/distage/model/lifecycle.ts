@@ -1,4 +1,5 @@
 import { isPromiseLike, mapMaybeAsync } from './async.js';
+import { DistageError, describeCause } from './errors.js';
 
 /** What a provider hands over: a value and, when it holds something, the way to give it back. */
 export interface Acquired<out T> {
@@ -7,21 +8,68 @@ export interface Acquired<out T> {
   readonly release: (() => unknown) | undefined;
 }
 
-/** Runs a release and then rethrows the error that made it necessary; a failing release does not hide it. */
-export function releaseAndRethrow(release: (() => unknown) | undefined, error: unknown): never | PromiseLike<never> {
-  const rethrow = (): never => {
-    throw error;
-  };
+/** The error of a failure after an acquisition, when releasing what had been acquired failed as well. */
+function withReleaseFailures(error: unknown, failures: readonly unknown[]): unknown {
+  return failures.length === 0
+    ? error
+    : new AggregateError([error, ...failures], `${describeCause(error)}; releasing what had been acquired failed as well: ${failures.map(describeCause).join('; ')}`);
+}
+
+/**
+ * Thrown when something failed after an acquisition and the release of what had been acquired is
+ * asynchronous and still running. `cause` is the original failure. Whoever can wait calls
+ * {@link outcome}; whoever cannot reports the cause and says that a release was not awaited.
+ */
+export class PendingRelease extends DistageError {
+  constructor(
+    cause: unknown,
+    /** Settles when every release has run, with the errors of those that failed. It never rejects. */
+    readonly failures: Promise<readonly unknown[]>,
+  ) {
+    super(`distage: ${describeCause(cause)} (the release of what had been acquired is still running)`, { cause });
+  }
+
+  /** The same failure with one more release, which runs after the ones that are pending. */
+  andThen(release: () => unknown): PendingRelease {
+    return new PendingRelease(this.cause, this.failures.then(async failures => {
+      try {
+        await release();
+        return failures;
+      } catch (error) {
+        return [...failures, error];
+      }
+    }));
+  }
+
+  /** Waits for the releases and gives the error to report: the cause, with the failures of the releases if there are any. */
+  async outcome(): Promise<unknown> {
+    return withReleaseFailures(this.cause, await this.failures);
+  }
+}
+
+/**
+ * Runs the release of what was acquired before something failed, and throws the failure: as it
+ * is when the release succeeded, together with the error of the release when that failed too, and
+ * as a {@link PendingRelease} when the release is asynchronous.
+ */
+export function releaseAndRethrow(release: (() => unknown) | undefined, error: unknown): never {
   if (release === undefined) {
-    return rethrow();
+    throw error;
+  }
+  if (error instanceof PendingRelease) {
+    // an inner release is still running: this one waits for it
+    throw error.andThen(release);
   }
   let released: unknown;
   try {
     released = release();
-  } catch {
-    return rethrow();
+  } catch (releaseError) {
+    throw withReleaseFailures(error, [releaseError]);
   }
-  return isPromiseLike(released) ? released.then(rethrow, rethrow) : rethrow();
+  if (isPromiseLike(released)) {
+    throw new PendingRelease(error, Promise.resolve(released).then(() => [], (releaseError: unknown) => [releaseError]));
+  }
+  throw error;
 }
 
 /**
@@ -33,7 +81,11 @@ export function releaseAndRethrow(release: (() => unknown) | undefined, error: u
  */
 export class Lifecycle<out T> {
   private constructor(
-    /** Acquires the value. The caller owns the result and calls its `release` exactly once. */
+    /**
+     * Acquires the value. The caller owns the result and calls its `release` exactly once. This is
+     * what the executors call; {@link use} is the safe way to use a lifecycle directly. A failure
+     * after a partial acquisition can arrive as a {@link PendingRelease}.
+     */
     readonly acquire: () => Acquired<T> | PromiseLike<Acquired<T>>,
   ) {
     Object.freeze(this);
@@ -50,21 +102,25 @@ export class Lifecycle<out T> {
 
   /**
    * Acquires the value, passes it to the function, waits for the result and releases the value,
-   * whatever the function does. If the function and the release both fail, the error of the
-   * function is thrown.
+   * whatever the function does. If the function and the release both fail, an `AggregateError`
+   * with both is thrown.
    */
   async use<R>(fn: (value: T) => R): Promise<Awaited<R>> {
-    const acquired = await this.acquire();
-    let result: Awaited<R>;
     try {
-      result = await fn(acquired.value);
+      const acquired = await this.acquire();
+      let result: Awaited<R>;
+      try {
+        result = await fn(acquired.value);
+      } catch (error) {
+        return releaseAndRethrow(acquired.release, error);
+      }
+      if (acquired.release !== undefined) {
+        await acquired.release();
+      }
+      return result;
     } catch (error) {
-      return releaseAndRethrow(acquired.release, error);
+      throw error instanceof PendingRelease ? await error.outcome() : error;
     }
-    if (acquired.release !== undefined) {
-      await acquired.release();
-    }
-    return result;
   }
 
   /** The lifecycle of a derived value. Releasing it releases the original. */

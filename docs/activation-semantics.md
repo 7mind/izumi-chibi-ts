@@ -42,9 +42,13 @@ Consequences that are easy to get wrong:
 - Specificity is inclusion of tag sets, not their size. `{repo:prod}` and `{mode:test}` conflict
   under `repo:prod, mode:test`; `{repo:prod, mode:test}` wins against `{repo:prod}`.
 - Two bindings with equal tags always conflict where they both remain.
-- A plan made under a partial activation stays valid under every completion of it: no key gets
-  another binding and nothing new is reached. The only change a completion can bring is that a
-  binding which was the single candidate with an undetermined tag disappears.
+- Completing a partial activation never replaces a selected binding by another binding of the
+  same module. The one change a completion can bring is that a binding which was the single
+  candidate with an undetermined tag disappears. Its key is then unbound: missing, or imported
+  from a parent locator, or, in a subcontext, taken from the enclosing module, which may reach
+  keys that were not reached before. A plan marks such steps (`step.undetermined`, and
+  "the only candidate" in its printed form), so a plan made under a partial activation says where
+  it depends on the axes that are still open.
 
 The **modifications** of a key apply to the selected binding in the order of their definition.
 A modification applies when its tags are satisfied and is ignored when they are contradicted. An
@@ -100,6 +104,11 @@ subcontext itself are available without a binding. The binding of a subcontext n
 enclosing scope, what its runs take from it. Planning and verification therefore cover the runs of
 a subcontext with the same rule and the same activation.
 
+A component of a subcontext may depend on the subcontext itself, for example to start further runs.
+Two subcontexts whose components depend on each other's subcontext are a `dependency-cycle`: each
+is needed to make the other. A key cannot be both a local dependency of a subcontext and bound by
+its module; that is refused where the subcontext is defined.
+
 ## Verification
 
 `Injector.verify` answers, without enumerating activations, the question that enumerating them
@@ -111,7 +120,10 @@ would answer: *under which complete activations does planning fail?*
 - An excluded combination is a set of points; an activation that has all of them is not examined.
 - It lists the bindings that are never selected although their key is reached and some permitted
   activation satisfies their tags. Weak references are not listed: not to become a member is what
-  a weak reference is for.
+  a weak reference is for. Neither are the bindings that an issue names. A module that serves
+  several subcontexts is examined once per subcontext; a binding of it is unused when none of them
+  selects it, and a defect of it is one issue.
+- It needs at least one root.
 - The search has a budget. A search that exhausts it says so and is not a success.
 
 `tests/solver/verify.test.ts` compares the verdict with planning under every complete activation

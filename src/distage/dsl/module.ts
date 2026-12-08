@@ -221,6 +221,11 @@ export class SubcontextFrom {
     if (!(module instanceof ModuleDef)) {
       fail(`${this.draft.key}: module(...) expects a ModuleDef`, this.module);
     }
+    // the binding would win under the activations that select it, and the value given to a run would be ignored
+    const bound = this.locals.find(local => module.bindings.some(binding => binding.kind === 'make' && binding.key.equals(local)));
+    if (bound !== undefined) {
+      fail(`${this.draft.key}: the local dependency ${bound} is also bound by the module of the subcontext: a key is either given with every run or made by the module`, this.module);
+    }
     return bind(this.draft, 'make', undefined, undefined, { module, locals: this.locals, result: this.result }, this.module);
   }
 }

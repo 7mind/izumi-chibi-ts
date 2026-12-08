@@ -5,10 +5,23 @@ declare const keyBrand: unique symbol;
 /** Anything with a prototype: concrete, abstract and private-constructor classes. */
 export type ClassLike<T = unknown> = Function & { readonly prototype: T };
 
-type Unbox<T> = T extends String ? string : T extends Number ? number : T extends Boolean ? boolean : T extends BigInt ? bigint : T extends Symbol ? symbol : T;
-
-/** The type of the instances of a class; for the wrappers of primitives, the primitive. */
-export type TypeOfClass<K> = K extends { readonly prototype: infer T } ? Unbox<T> : never;
+/**
+ * The type of the instances of a class; for the wrappers of primitives, the primitive. The wrappers
+ * are recognised by their constructors: a class that merely looks like one of them is itself.
+ */
+export type TypeOfClass<K> = K extends StringConstructor
+  ? string
+  : K extends NumberConstructor
+    ? number
+    : K extends BooleanConstructor
+      ? boolean
+      : K extends BigIntConstructor
+        ? bigint
+        : K extends SymbolConstructor
+          ? symbol
+          : K extends { readonly prototype: infer T }
+            ? T
+            : never;
 
 /** A key of a component of type T: a {@link DIKey} or a class. */
 export type KeyLike<T> = DIKey<T> | ClassLike<T>;

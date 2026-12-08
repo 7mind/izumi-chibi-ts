@@ -26,9 +26,18 @@ export interface PlanStep {
   readonly elements: readonly Binding[];
   /** For the `make` of a subcontext: the plan of its runs. */
   readonly subplan: Plan | undefined;
+  /**
+   * For `make`: the binding was the only candidate while an axis of its tags had no choice. Under
+   * a completion of the activation that chooses otherwise, the key is no longer made by it.
+   */
+  readonly undetermined: boolean;
 }
 
-function describeStep(step: PlanStep): string {
+function openAxes(binding: Binding, activation: Activation): string[] {
+  return binding.tags.filter(tag => activation.choiceOf(tag.axis) === undefined).map(tag => tag.axis.name);
+}
+
+function describeStep(step: PlanStep, activation: Activation): string {
   switch (step.kind) {
     case 'import':
       return `import ${step.key}`;
@@ -39,7 +48,8 @@ function describeStep(step: PlanStep): string {
     case 'make': {
       const binding = step.binding as Binding;
       const modifications = step.modifications.map(modification => `; modified by ${modification.description}${tagsOf(modification)}`).join('');
-      return `${step.key} := ${binding.description}${tagsOf(binding)}${modifications}`;
+      const open = step.undetermined ? ` (the only candidate; ${openAxes(binding, activation).join(', ')} has no choice)` : '';
+      return `${step.key} := ${binding.description}${tagsOf(binding)}${open}${modifications}`;
     }
   }
 }
@@ -94,7 +104,7 @@ export class Plan {
   private lines(indent: string): string[] {
     const width = String(this.steps.length).length;
     return this.steps.flatMap((step, i) => [
-      `${indent}${String(i + 1).padStart(width)}. ${describeStep(step)}`,
+      `${indent}${String(i + 1).padStart(width)}. ${describeStep(step, this.activation)}`,
       ...(step.subplan === undefined ? [] : step.subplan.lines(`${indent}${' '.repeat(width + 2)}`)),
     ]);
   }
@@ -111,7 +121,7 @@ export class Plan {
       plan.steps.forEach((step, i) => {
         const id = quote(`${prefix}${i}`);
         const shape = step.kind === 'import' || step.kind === 'local' ? ', style=dashed' : plan.roots.some(root => root.equals(step.key)) ? ', penwidth=2' : '';
-        lines.push(`${indent}${id} [label=${quote(describeStep(step))}${shape}];`);
+        lines.push(`${indent}${id} [label=${quote(describeStep(step, plan.activation))}${shape}];`);
         for (const dependency of step.dependencies) {
           lines.push(`${indent}${id} -> ${quote(`${prefix}${plan.indexOf(dependency)}`)};`);
         }

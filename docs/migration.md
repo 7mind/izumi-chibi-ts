@@ -104,7 +104,7 @@ All of them extend `DistageError`.
 | `Functoid.fromFunction(types, fn)` | the same, with keys or classes; checked against `fn` |
 | `Functoid.fromConstructor(C)`, `Functoid.constant(v)`, `functoid.map(f)` | the same; `fromConstructor(C, [deps])` is new |
 | `Functoid.fromFunctionUnsafe`, `withTypes`, `withParams`, `withDependencies`, `getParameters`, `getDependencies`, `execute`, `getFunction`, `isAsyncFunctoid` | removed; `functoid.dependencies` |
-| `Lifecycle.make(acquire, release)`, `Lifecycle.pure(v)`, `map`, `flatMap`, `use` | the same. `map` and `flatMap` now release what they acquired, also when the mapping fails |
+| `Lifecycle.make(acquire, release)`, `Lifecycle.pure(v)`, `map`, `flatMap`, `use` | the same. `map` and `flatMap` now release what they acquired, also when the mapping fails; when a release fails as well, both errors are thrown in one `AggregateError` |
 | `new LifecycleManager()` | removed: bind the lifecycle with `.from().lifecycle(...)` and the locator releases it |
 | `@Reflected(A, B)`, `ApplyReflection(C, A, B)`, `@Id('name')` | the same; `@Reflected` also takes named keys, tokens and `DIKey.set(...)`, and works as a standard decorator |
 | `getConstructorTypes`, `getParameterId`, `getAllParameterIds`, `ID_METADATA_KEY`, `PARAM_IDS_METADATA_KEY` | removed |

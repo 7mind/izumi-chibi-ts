@@ -216,6 +216,17 @@ export class CompiledModule {
     return out;
   }
 
+  /** Translates a cycle: a key that a subcontext passes on to the module around it is named once, also where the circle closes. */
+  private cycleOf(keys: readonly number[]): DIKey<unknown>[] {
+    const out = this.pathOf(keys);
+    const first = out[0];
+    const last = out[out.length - 1];
+    if (out.length > 1 && first !== undefined && last !== undefined && first.equals(last)) {
+      out.pop();
+    }
+    return out;
+  }
+
   /** The bindings that a solution uses for a key: its definition, its modifications and its elements. */
   private selected(solution: Solution, key: number): number[] {
     const def = solution.def[key] as number;
@@ -255,7 +266,7 @@ export class CompiledModule {
       path: this.pathOf(pathTo(solution, issue.key)),
       bindings,
       axis: issue.axis === NONE ? undefined : (this.axes[issue.axis] as Axis).name,
-      cycle: this.pathOf(issue.cycle),
+      cycle: this.cycleOf(issue.cycle),
     };
   }
 
@@ -342,7 +353,7 @@ export class CompiledModule {
     for (const k of this.order(sc.keys, solution, deps)) {
       const { key } = this.keys[k] as ScopedKey;
       const status = solution.status[k];
-      const base = { key, dependencies: deps(k).map(dep => (this.keys[dep] as ScopedKey).key), binding: undefined, modifications: [], elements: [], subplan: undefined };
+      const base = { key, dependencies: deps(k).map(dep => (this.keys[dep] as ScopedKey).key), binding: undefined, modifications: [], elements: [], subplan: undefined, undetermined: false };
       if (status === 'imported' || status === 'delegated') {
         steps.push({ ...base, kind: status === 'imported' && sc.locals.has(key) ? 'local' : 'import' });
       } else if (problem.isSet[k] === true) {
@@ -356,6 +367,7 @@ export class CompiledModule {
           binding: this.bindings[def] as Binding,
           modifications: (solution.mutators[k] as readonly number[]).map(mutator => this.bindings[mutator] as Binding),
           subplan: nested === NONE ? undefined : this.scopePlan(nested, activation, solution),
+          undetermined: solution.undetermined.includes(def),
         });
       }
     }

@@ -33,6 +33,21 @@ export interface VerifyOptions {
   readonly provided?: readonly AnyKey[];
 }
 
+function sameKeys(a: readonly DIKey<unknown>[], b: readonly DIKey<unknown>[]): boolean {
+  return a.length === b.length && a.every((key, i) => key.equals(b[i] as DIKey<unknown>));
+}
+
+/** Reports whether two issues of a verification are one defect: the same kind, key, path and definitions. */
+function sameIssue(a: VerificationIssue, b: VerificationIssue): boolean {
+  return a.issue.kind === b.issue.kind
+    && a.issue.key.equals(b.issue.key)
+    && a.issue.axis === b.issue.axis
+    && sameKeys(a.issue.path, b.issue.path)
+    && sameKeys(a.issue.cycle, b.issue.cycle)
+    && a.issue.bindings.length === b.issue.bindings.length
+    && a.issue.bindings.every((binding, i) => binding === b.issue.bindings[i]);
+}
+
 function uniqueKeys(keys: readonly AnyKey[]): DIKey<unknown>[] {
   const seen = new KeyMap<true>();
   for (const key of keys) {
@@ -174,6 +189,9 @@ export class Injector {
       throw new DefinitionError(space.problems);
     }
     const rootKeys = uniqueKeys(roots);
+    if (rootKeys.length === 0) {
+      throw new DefinitionError([{ message: 'verify: verification needs at least one root: without roots nothing is reached and nothing is checked', origin: undefined }]);
+    }
     const fromParent = this.provided();
     const declared = new KeyMap<true>();
     for (const key of options?.provided ?? []) {
@@ -181,14 +199,41 @@ export class Injector {
     }
     const compiled = new CompiledModule(module, rootKeys, space.axes, key => declared.has(key) || fromParent(key));
     const verdict = verify(compiled.indexed, { excluded: exclude.map(excluded => compiled.points(excluded.points)), budget, onFinding: undefined });
-    const issues: VerificationIssue[] = verdict.findings.map(finding => ({
-      // planning under the example gives the path to the key and the bindings that ask for it
-      issue: compiled.issue(solve(compiled.indexed, finding.example), finding),
-      example: Activation.of(...compiled.pointsOf(finding.example)),
-      where: Activation.of(...compiled.pointsOf(finding.cube)),
-      regions: finding.regions,
-    }));
-    const unused = verdict.unused.map(binding => compiled.bindings[binding] as Binding);
-    return new VerificationResult(rootKeys, issues, unused, verdict.incomplete, verdict.examined, options?.allowUnused === true);
+    const issues: VerificationIssue[] = [];
+    const named = new Set<number>();
+    for (const finding of verdict.findings) {
+      finding.bindings.forEach(binding => named.add(binding));
+      const found: VerificationIssue = {
+        // planning under the example gives the path to the key and the bindings that ask for it
+        issue: compiled.issue(solve(compiled.indexed, finding.example), finding),
+        example: Activation.of(...compiled.pointsOf(finding.example)),
+        where: Activation.of(...compiled.pointsOf(finding.cube)),
+        regions: finding.regions,
+      };
+      // one module can serve several subcontexts, and then one defect is found once per subcontext: it is one issue
+      const known = issues.findIndex(other => sameIssue(other, found));
+      if (known < 0) {
+        issues.push(found);
+      } else {
+        const first = issues[known] as VerificationIssue;
+        issues[known] = { ...first, regions: first.regions + found.regions };
+      }
+    }
+    // such a module has every binding in the problem several times: a binding is unused when no
+    // copy of it is selected, and a binding that a failure names is not listed a second time
+    const used = new Set<Binding>();
+    verdict.used.forEach((yes, binding) => {
+      if (yes) {
+        used.add(compiled.bindings[binding] as Binding);
+      }
+    });
+    const unused = new Set<Binding>();
+    for (const binding of verdict.unused) {
+      const definition = compiled.bindings[binding] as Binding;
+      if (!named.has(binding) && !used.has(definition)) {
+        unused.add(definition);
+      }
+    }
+    return new VerificationResult(rootKeys, issues, [...unused], verdict.incomplete, verdict.examined, options?.allowUnused === true);
   }
 }
