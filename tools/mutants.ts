@@ -40,7 +40,7 @@ const MUTANTS: readonly Mutant[] = [
   { name: 'modules: overriding replaces every alternative of a key', file: 'src/distage/dsl/module.ts', find: '!replaced.some(key => key.equals(binding.key))', replace: '!replaced.some(key => key.equals(binding.key) && binding.tags.length === 0)' },
   { name: 'modules: overriding keeps set elements', file: 'src/distage/dsl/module.ts', find: "const replacing = (binding: Binding): boolean => binding.kind === 'make' || binding.kind === 'set';", replace: "const replacing = (binding: Binding): boolean => binding.kind !== 'modify';" },
   { name: 'definitions: a constructor with parameters must be described', file: `${MODEL}/reflection.ts`, find: '    if (cls.length > 0) {', replace: '    if (cls.length > 99) {' },
-  { name: 'definitions: a subclass does not inherit a description', file: `${MODEL}/reflection.ts`, find: 'if (parent.length > 0 || Object.hasOwn(parent, DEPENDENCIES)) {', replace: 'if (parent.length > 99) {' },
+  { name: 'definitions: a subclass does not inherit a description', file: `${MODEL}/reflection.ts`, find: 'if (parent.length > 0 || (described !== undefined && described.length > 0)) {', replace: 'if (parent.length > 99) {' },
   { name: 'definitions: a function may not declare more parameters than keys', file: `${MODEL}/provider.ts`, find: '  if (fn.length > dependencies.length) {', replace: '  if (fn.length > dependencies.length + 99) {' },
   { name: 'definitions: two axes of one name must agree', file: `${MODEL}/axis.ts`, find: 'first.choices.length !== axis.choices.length || axis.choices.some(choice => !first.choices.includes(choice))', replace: 'false' },
   // ---- planning ----
