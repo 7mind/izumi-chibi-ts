@@ -16,6 +16,11 @@
       "import": "./dist/cli/index.js",
       "default": "./dist/cli/index.js"
     },
+    "./roles": {
+      "types": "./dist/roles/index.d.ts",
+      "import": "./dist/roles/index.js",
+      "default": "./dist/roles/index.js"
+    },
     "./package.json": "./package.json"
   },
   "sideEffects": false,
