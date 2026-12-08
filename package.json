@@ -10,7 +10,13 @@
       "types": "./dist/distage/index.d.ts",
       "import": "./dist/distage/index.js",
       "default": "./dist/distage/index.js"
-    }
+    },
+    "./cli": {
+      "types": "./dist/cli/index.d.ts",
+      "import": "./dist/cli/index.js",
+      "default": "./dist/cli/index.js"
+    },
+    "./package.json": "./package.json"
   },
   "sideEffects": false,
   "files": [
