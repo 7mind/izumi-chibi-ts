@@ -63,7 +63,15 @@ export class Plan {
     /** The steps in an order of execution: every step comes after the steps it depends on. */
     readonly steps: readonly PlanStep[],
   ) {
-    steps.forEach((step, i) => this.index.set(step.key, i));
+    steps.forEach((step, i) => {
+      this.index.set(step.key, i);
+      Object.freeze(step.dependencies);
+      Object.freeze(step.modifications);
+      Object.freeze(step.elements);
+      Object.freeze(step);
+    });
+    Object.freeze(steps);
+    Object.freeze(roots);
     Object.freeze(this);
   }
 

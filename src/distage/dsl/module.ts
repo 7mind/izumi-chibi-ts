@@ -1,4 +1,4 @@
-import { type Axis, AxisPoint, AxisSpace, normalisePoints } from '../model/axis.js';
+import { Axis, AxisPoint, AxisSpace, normalisePoints } from '../model/axis.js';
 import { Binding, type BindingKind, type SubcontextDefinition } from '../model/binding.js';
 import { DefinitionError } from '../model/errors.js';
 import { Functoid } from '../model/functoid.js';
@@ -23,8 +23,11 @@ function singleKey(key: AnyKey, word: string, entry: Function): DIKey<unknown> {
 
 function pointsOf(args: readonly unknown[], what: string): readonly AxisPoint[] {
   const [first, second] = args;
-  if (args.length === 2 && !(first instanceof AxisPoint) && typeof second === 'string') {
-    return [(first as Axis).is(second)];
+  if (args.length === 2 && !(first instanceof AxisPoint)) {
+    if (!(first instanceof Axis) || typeof second !== 'string') {
+      throw new DefinitionError([{ message: `${what}: expected an axis and one of its choices, or points such as Repo.is('prod')`, origin: undefined }]);
+    }
+    return [first.is(second)];
   }
   return normalisePoints(args as readonly AxisPoint[], what);
 }

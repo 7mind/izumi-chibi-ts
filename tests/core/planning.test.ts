@@ -213,6 +213,9 @@ describe('a plan', () => {
   it('is immutable and can be executed again', () => {
     const plan = injector.plan(module, [A]);
     expect(Object.isFrozen(plan)).toBe(true);
+    expect(Object.isFrozen(plan.steps)).toBe(true);
+    expect(plan.steps.every(step => Object.isFrozen(step) && Object.isFrozen(step.dependencies) && Object.isFrozen(step.modifications) && Object.isFrozen(step.elements))).toBe(true);
+    expect(Object.isFrozen(plan.roots)).toBe(true);
     const first = injector.produce(plan);
     const second = injector.produce(plan);
     expect(first.get(A)).toBe('a(b(d),c,d)');

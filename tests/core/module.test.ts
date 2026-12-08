@@ -35,6 +35,7 @@ describe('a module', () => {
     expect(Object.isFrozen(one)).toBe(true);
     expect(Object.isFrozen(one.bindings)).toBe(true);
     expect(Object.isFrozen(one.bindings[0])).toBe(true);
+    expect(Object.isFrozen(one.bindings[0]!.tags)).toBe(true);
     expect(() => (one.bindings as unknown[]).push(1)).toThrow(TypeError);
   });
 
@@ -198,6 +199,7 @@ describe('mistakes in definitions', () => {
     ['two choices of one axis', () => module.make(Config).tagged(Repo, 'prod').tagged(Repo, 'dummy'), /two choices of the axis repo: prod and dummy/],
     ['a choice that the axis lacks', () => module.make(Config).tagged(Repo, 'staging' as 'prod'), /axis repo has no choice "staging"; its choices are \[prod, dummy\]/],
     ['a tag that is not a point', () => module.make(Config).tagged('repo:prod' as never), /expected a point of an axis/],
+    ['a tag whose axis is not an axis', () => module.make(Config).tagged('repo' as never, 'prod' as never), /expected an axis and one of its choices/],
     ['a tagged declaration of a set', () => module.many(Plugin).tagged(Repo, 'prod').declare(), /a declared set cannot be tagged/],
     ['a function with more parameters than keys', () => module.make(Service).from().func([] as unknown as [typeof Config], (config: Config) => new Service(config)), /declares 1 parameters and is given 0 dependencies/],
     ['a class with more parameters than keys', () => module.make(Service).from().type(Service, [] as unknown as [typeof Config]), /class Service declares 1 parameters and is given 0 dependencies/],

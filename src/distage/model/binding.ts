@@ -47,6 +47,7 @@ export class Binding {
     /** The annotations of the binding; see {@link Marker}. */
     readonly markers: ReadonlyMap<Marker<unknown>, unknown>,
   ) {
+    Object.freeze(tags);
     Object.freeze(this);
   }
 
