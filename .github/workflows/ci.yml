@@ -38,13 +38,16 @@ jobs:
       - name: Run tests with coverage
         run: nix develop --command npm run test:coverage
 
+      # A pull request from a fork gets no secrets: the two steps that need one are left out there.
       - uses: bitwarden/sm-action@v2
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         with:
           access_token: ${{ secrets.TOKEN_BITWARDEN_SM }}
           secrets: |
             5e21669e-48b4-49ce-82f0-b193010a2ded > TOKEN_CODECOV
 
       - name: Upload coverage reports
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: codecov/codecov-action@v4
         with:
           token: ${{ env.TOKEN_CODECOV }}
