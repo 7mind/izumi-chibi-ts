@@ -58,10 +58,7 @@ export class Binding {
   /** What makes the component, for messages. */
   get description(): string {
     if (this.provider !== undefined) {
-      const deps = this.provider.dependencies;
-      return deps.length === 0 || this.provider.description.includes(' reference ') || this.provider.description.startsWith('alias ')
-        ? this.provider.description
-        : `${this.provider.description}(${deps.join(', ')})`;
+      return this.provider.description;
     }
     return this.weak !== undefined ? `weak reference to ${this.weak}` : this.subcontext !== undefined ? 'subcontext' : 'declared set';
   }

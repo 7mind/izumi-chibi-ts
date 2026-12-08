@@ -36,7 +36,7 @@ const MUTANTS: readonly Mutant[] = [
   { name: 'keys: the name is part of the key', file: `${MODEL}/key.ts`, find: 'this.identity === other.identity && this.name === other.name && this.kind === other.kind', replace: 'this.identity === other.identity && this.kind === other.kind' },
   { name: 'keys: the kind is part of the key in a map', file: `${MODEL}/key.ts`, find: 'return key.name === undefined ? key.kind : `${key.kind}:${key.name}`;', replace: "return key.name === undefined ? '' : `:${key.name}`;" },
   // ---- definitions ----
-  { name: 'modules: a definition that arrives twice is there once', file: 'src/distage/dsl/module.ts', find: 'bindings === undefined ? [] : [...new Set(bindings)]', replace: 'bindings === undefined ? [] : [...bindings]' },
+  { name: 'modules: a definition that arrives twice is there once', file: 'src/distage/dsl/module.ts', find: 'Object.freeze(bindings === undefined ? [] : [...new Set(bindings)])', replace: 'Object.freeze(bindings === undefined ? [] : [...bindings])' },
   { name: 'modules: overriding replaces every alternative of a key', file: 'src/distage/dsl/module.ts', find: '!replaced.some(key => key.equals(binding.key))', replace: '!replaced.some(key => key.equals(binding.key) && binding.tags.length === 0)' },
   { name: 'modules: overriding keeps set elements', file: 'src/distage/dsl/module.ts', find: "const replacing = (binding: Binding): boolean => binding.kind === 'make' || binding.kind === 'set';", replace: "const replacing = (binding: Binding): boolean => binding.kind !== 'modify';" },
   { name: 'definitions: a constructor with parameters must be described', file: `${MODEL}/reflection.ts`, find: '    if (cls.length > 0) {', replace: '    if (cls.length > 99) {' },
@@ -62,6 +62,7 @@ const MUTANTS: readonly Mutant[] = [
   { name: 'execution: run releases after a failure of the function', file: `${RUNTIME}/execute.ts`, find: '  } catch (error) {\n    closeSyncAfter(locator, error);\n    throw error;\n  }', replace: '  } catch (error) {\n    throw error;\n  }' },
   { name: 'execution: the local dependencies of a subcontext must be given', file: `${RUNTIME}/execute.ts`, find: '      if (!preset.has(step.key)) {', replace: '      if (false as boolean) {' },
   // ---- lifecycles ----
+  { name: 'functoid: a mapped resource is released when the mapping fails', file: `${MODEL}/provider.ts`, find: '        } catch (error) {\n          return releaseAndRethrow(acquired.release, error);\n        }', replace: '        } catch (error) {\n          throw error;\n        }' },
   { name: 'lifecycle: a mapped lifecycle releases the original', file: `${MODEL}/lifecycle.ts`, find: '          return { value: fn(acquired.value), release: acquired.release };', replace: '          return { value: fn(acquired.value), release: undefined };' },
   { name: 'lifecycle: a chained lifecycle releases the inner value first', file: `${MODEL}/lifecycle.ts`, find: 'releaseBoth(inner.release, outer.release)', replace: 'releaseBoth(outer.release, inner.release)' },
   { name: 'lifecycle: the outer value is released when the inner acquisition fails', file: `${MODEL}/lifecycle.ts`, find: 'inner.then(combine, error => releaseAndRethrow(outer.release, error))', replace: 'inner.then(combine)' },

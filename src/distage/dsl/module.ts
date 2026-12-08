@@ -264,6 +264,9 @@ export class ModuleDef {
 
   /** An empty module, or the module of some bindings of other modules. */
   constructor(bindings?: readonly Binding[]) {
+    if (bindings !== undefined && !(Array.isArray(bindings) && bindings.every(binding => binding instanceof Binding))) {
+      fail('a module is made of bindings: pass the bindings of other modules, or nothing', ModuleDef);
+    }
     this.bindings = Object.freeze(bindings === undefined ? [] : [...new Set(bindings)]);
     Object.freeze(this);
   }

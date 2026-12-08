@@ -48,6 +48,23 @@ describe('a functoid', () => {
     expect(log).toEqual(['release c-resource']);
   });
 
+  it('releases what it acquired when the mapping fails', async () => {
+    const log: string[] = [];
+    const Out = DIKey.token<string>('Out');
+    const resource = Functoid.resource([], () => 'r', value => { log.push(`release ${value}`); });
+    const failing = [
+      resource.map((): string => { throw new Error('mapping failed'); }),
+      resource.map(async (): Promise<string> => { throw new Error('mapping failed later'); }),
+    ];
+    for (const functoid of failing) {
+      const error = await rejection(() => injector.produceAsync(new ModuleDef().make(Out).from().functoid(functoid), [Out]));
+      expect(String((error as Error).cause)).toMatch(/mapping failed/);
+    }
+    expect(log).toEqual(['release r', 'release r']);
+    expect(() => injector.produce(new ModuleDef().make(Out).from().functoid(failing[0]!), [Out])).toThrow(/cannot produce Out/);
+    expect(log).toEqual(['release r', 'release r', 'release r']);
+  });
+
   it('can be a lifecycle', () => {
     const log: string[] = [];
     const functoid = Functoid.lifecycle([Config], config => Lifecycle.make(() => config.name, name => { log.push(`release ${name}`); }));

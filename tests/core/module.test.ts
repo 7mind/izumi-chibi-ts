@@ -206,6 +206,7 @@ describe('mistakes in definitions', () => {
     ['an alias of a set', () => module.make(Config).from().alias(DIKey.set(Config) as never), /alias\(Set<Config>\)/],
     ['a resource without a release', () => module.make(Config).from().resource([], () => new Config('x'), undefined as never), /the release must be a function/],
     ['a module that is not one', () => module.makeSubcontext(Service).from().module({} as ModuleDef), /module\(\.\.\.\) expects a ModuleDef/],
+    ['a module of things that are not bindings', () => new ModuleDef([{}] as never), /a module is made of bindings/],
     ['an empty name', () => module.make(Config).named(''), /non-empty string/],
     ['an axis without choices', () => Axis.of('empty', [] as unknown as [string]), /at least one choice/],
     ['an axis with repeated choices', () => Axis.of('twice', ['a', 'a']), /repeat/],

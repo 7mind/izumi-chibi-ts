@@ -8,7 +8,7 @@ export interface Acquired<out T> {
 }
 
 /** Runs a release and then rethrows the error that made it necessary; a failing release does not hide it. */
-function releaseAndRethrow(release: (() => unknown) | undefined, error: unknown): never | PromiseLike<never> {
+export function releaseAndRethrow(release: (() => unknown) | undefined, error: unknown): never | PromiseLike<never> {
   const rethrow = (): never => {
     throw error;
   };

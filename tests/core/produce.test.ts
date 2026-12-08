@@ -92,6 +92,17 @@ describe('a locator', () => {
   });
 });
 
+describe('a plan of another injector', () => {
+  it('is refused when it imports what the parent of this one does not have', async () => {
+    const parent = injector.produce(new ModuleDef().make(Config).from().value(new Config('p')), [Config]);
+    const plan = Injector.inherit(parent).plan(new ModuleDef().make(Service).from().type(Service, [Config]), [Service]);
+    expect(plan.steps.map(step => step.kind)).toEqual(['import', 'make']);
+    expect(() => injector.produce(plan)).toThrow(/the plan imports Config, which the parent locator does not have/);
+    expect(String(await rejection(() => injector.produceAsync(plan)))).toMatch(/the plan imports Config/);
+    expect(Injector.inherit(parent).produce(plan).get(Service).config.name).toBe('p');
+  });
+});
+
 describe('resources', () => {
   const log: string[] = [];
   const A = DIKey.token<string>('A');
