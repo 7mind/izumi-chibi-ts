@@ -1,0 +1,11 @@
+{
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "experimentalDecorators": false,
+    "rootDir": "../../..",
+    "types": ["node"]
+  },
+  "include": ["main.ts"],
+  "exclude": []
+}
