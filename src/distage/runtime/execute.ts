@@ -299,10 +299,13 @@ export function useSync<R>(locator: Locator, fn: () => R): R {
     throw error;
   }
   if (isPromiseLike(result)) {
-    result.then(undefined, () => undefined);
-    const error = new DistageError('distage: the function returned a promise, and its components are released already: use runAsync');
-    closeSyncAfter(locator, error);
-    throw error;
+    // The function is still running and may be using the components. As with a provider that
+    // returns a promise, they are released when it has settled; those releases cannot be reported.
+    Promise.resolve(result)
+      .then(undefined, () => undefined)
+      .then(() => locator.close())
+      .then(undefined, () => undefined);
+    throw new DistageError('distage: the function returned a promise: use runAsync; its components are released when that promise settles');
   }
   locator.closeSync();
   return result;

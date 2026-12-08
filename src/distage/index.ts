@@ -13,7 +13,7 @@ export { DIKey } from './model/key.js';
 export type { AnyKey, ClassLike, KeyKind, KeyLike, TypeOf, TypeOfClass, TypesOf } from './model/key.js';
 export { Activation, Axis, AxisPoint } from './model/axis.js';
 export { Functoid } from './model/functoid.js';
-export { Lifecycle } from './model/lifecycle.js';
+export { Lifecycle, PendingRelease } from './model/lifecycle.js';
 export type { Acquired } from './model/lifecycle.js';
 export { ApplyReflection, Id, Reflected } from './model/reflection.js';
 export { Binding } from './model/binding.js';

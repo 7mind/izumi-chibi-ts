@@ -8,11 +8,22 @@ export interface Acquired<out T> {
   readonly release: (() => unknown) | undefined;
 }
 
+/** A failure after an acquisition together with the failures of the releases that it set off: the failure first. */
+class FailureWithReleases extends AggregateError {
+  constructor(failure: unknown, releases: readonly unknown[]) {
+    super([failure, ...releases], `${describeCause(failure)}; releasing what had been acquired failed as well: ${releases.map(describeCause).join('; ')}`);
+  }
+}
+
 /** The error of a failure after an acquisition, when releasing what had been acquired failed as well. */
 function withReleaseFailures(error: unknown, failures: readonly unknown[]): unknown {
-  return failures.length === 0
-    ? error
-    : new AggregateError([error, ...failures], `${describeCause(error)}; releasing what had been acquired failed as well: ${failures.map(describeCause).join('; ')}`);
+  if (failures.length === 0) {
+    return error;
+  }
+  // a failure that already carries failed releases gets the further ones beside them, not around them
+  return error instanceof FailureWithReleases
+    ? new FailureWithReleases(error.errors[0], [...error.errors.slice(1), ...failures])
+    : new FailureWithReleases(error, failures);
 }
 
 /**
@@ -152,7 +163,7 @@ export class Lifecycle<out T> {
         } catch (error) {
           return releaseAndRethrow(outer.release, error);
         }
-        return isPromiseLike(inner) ? inner.then(combine, error => releaseAndRethrow(outer.release, error)) : combine(inner);
+        return isPromiseLike(inner) ? Promise.resolve(inner).then(combine, error => releaseAndRethrow(outer.release, error)) : combine(inner);
       }));
   }
 }
@@ -180,7 +191,7 @@ function releaseBoth(first: () => unknown, second: () => unknown): () => unknown
         note(error);
         return finish();
       }
-      return isPromiseLike(released) ? released.then(finish, error => { note(error); finish(); }) : finish();
+      return isPromiseLike(released) ? Promise.resolve(released).then(finish, error => { note(error); finish(); }) : finish();
     };
     let released: unknown;
     try {
@@ -189,6 +200,6 @@ function releaseBoth(first: () => unknown, second: () => unknown): () => unknown
       note(error);
       return runSecond();
     }
-    return isPromiseLike(released) ? released.then(runSecond, error => { note(error); return runSecond(); }) : runSecond();
+    return isPromiseLike(released) ? Promise.resolve(released).then(runSecond, error => { note(error); return runSecond(); }) : runSecond();
   };
 }

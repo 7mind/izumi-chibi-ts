@@ -58,7 +58,7 @@ export function releaseAllSync(state: LocatorState): ReleaseFailure[] {
       const released = release();
       if (isPromiseLike(released)) {
         // it runs to its end unobserved; its failure has nowhere to go
-        released.then(undefined, () => undefined);
+        Promise.resolve(released).then(undefined, () => undefined);
         failures.push({ key, cause: new DistageError(`the release of ${key} is asynchronous and was not awaited: use close() or runAsync()`) });
       }
     } catch (cause) {

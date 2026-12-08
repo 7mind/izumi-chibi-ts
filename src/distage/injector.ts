@@ -132,7 +132,8 @@ export class Injector {
    * plan; a provider that returns a promise is an error here: use {@link produceAsync}.
    *
    * The caller owns the locator and closes it. When a provider fails, what was acquired before is
-   * released and a {@link ProvisioningError} is thrown.
+   * released and a {@link ProvisioningError} is thrown. A provider that returns a promise fails the
+   * call at once, but it is still running: what was acquired is released when its promise settles.
    */
   produce(plan: Plan): Locator;
   produce(module: ModuleDef, roots: readonly AnyKey[], options?: PlanOptions): Locator;

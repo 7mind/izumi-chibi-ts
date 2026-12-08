@@ -140,8 +140,10 @@ export function describeCause(cause: unknown): string {
 
 /**
  * Executing a plan failed. Everything that had been acquired was released before this error was
- * thrown; `cleanup` lists the releases that failed in turn. `cause` is the cause of the first
- * failure.
+ * thrown, and `cleanup` lists the releases that failed in turn. There is one exception: when the
+ * synchronous executor meets a provider that returns a promise, it releases only when that promise
+ * has settled, which is after this error was thrown; the message of the failure says so. `cause`
+ * is the cause of the first failure.
  */
 export class ProvisioningError extends DistageError {
   constructor(

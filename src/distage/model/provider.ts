@@ -102,6 +102,7 @@ export function mappedProvider(original: Provider, fn: (value: never) => unknown
       } catch (error) {
         return releaseAndRethrow(acquired.release, error);
       }
-      return isPromiseLike(result) ? result.then(mapped, error => releaseAndRethrow(acquired.release, error)) : mapped(result);
+      // what can be awaited is awaited as `await` does it, whatever its own `then` returns
+      return isPromiseLike(result) ? Promise.resolve(result).then(mapped, error => releaseAndRethrow(acquired.release, error)) : mapped(result);
     }));
 }

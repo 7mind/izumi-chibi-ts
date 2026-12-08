@@ -45,8 +45,9 @@ metadata and no build plugin. A class that takes parameters and has no descripti
 0.0.7 it was constructed with `undefined`. A subclass does not inherit the description of its
 parent, because its constructor may differ; it states its own. The check counts the parameters
 that the engine reports (`Function.length`), which stops at the first parameter with a default
-value: a constructor like `(options = {}, repository: Repository)` looks as if it took nothing.
-Describe such a class; nothing at run time can see its parameters.
+value and leaves out a rest parameter: constructors like `(options = {}, repository: Repository)`
+and `(...stages: Stage[])` look as if they took nothing. Describe such a class; nothing at run
+time can see its parameters.
 
 **9. Mistakes are reported as early as they can be known.** What one call shows throws a
 `DefinitionError` at that call. What needs the whole module (two axes of one name with different
@@ -96,9 +97,14 @@ with `value`, constructed by `type` or referred to is never awaited, whatever it
 executors give the same component for it.
 
 When `produce` meets a promise, the provider that returned it is still running and may be using
-what was acquired before it. Nothing is released under it: the call fails at once, and when the
-promise settles, what it acquired and everything before it is released in the usual order. The
-failures of those late releases cannot be reported, because the call has returned.
+what was acquired before it. Nothing of that production is released under it: the call fails at
+once, and when the promise settles, what it acquired and everything before it is released in the
+usual order. The limits of this are plain. The failures of those late releases cannot be reported
+and cannot be waited for, because the call has returned; a promise that never settles keeps what
+was acquired. And the rule covers the production that met the promise: when that production is a
+run of a subcontext inside another synchronous production or `run`, the locators around it are
+released by their own callers as usual, at once. A program gets here only by using a synchronous
+entry point where it needs the asynchronous one, and it fails the first time that code runs.
 
 **18. `produceAsync` runs independent steps at once**, as 0.0.7 did, and the elements of a set as
 well. After a failure it starts nothing new, waits for what is running, and only then releases and
@@ -120,11 +126,15 @@ is listed among the failed releases as not awaited.
 
 **21a. A failure never hides another.** When a lifecycle fails after it acquired something
 (`map`, `flatMap`, a mapped functoid, `use`), what it acquired is released; if that release fails
-too, both errors are reported together in one `AggregateError`.
+too, the errors are reported together in one `AggregateError`, the failure first. A caller of
+`Lifecycle.acquire()` itself can receive a `PendingRelease` instead: the failure, with a release
+that is asynchronous and still running, to be awaited with `outcome()`.
 
 **22. `run` is synchronous and `runAsync` asynchronous**, like `produce` and `produceAsync`.
-`run` refuses a function that returns a promise, because it would release the components while
-the function still uses them.
+`run` refuses a function that returns a promise: it cannot wait for it, and a result that is a
+promise would outlive the components. The rule of decision 17 holds here too: the call fails at
+once, and the components are released when that promise has settled, not under the function that
+is still running. `Subcontext.run` does the same.
 
 **23. A locator is closed by its owner, and refuses to give components afterwards.** The
 convenience methods of 0.0.7 that returned a component and dropped the locator are gone: they made

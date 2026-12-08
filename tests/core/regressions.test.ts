@@ -3,7 +3,7 @@
  * that showed it. Every test failed before its correction.
  */
 import { describe, expect, it } from 'vitest';
-import { Activation, Axis, DIKey, DefinitionError, DistageError, Functoid, Injector, Lifecycle, ModuleDef, PlanningError, ProvisioningError, Reflected, ReleaseError } from '../../src/distage/index.js';
+import { Activation, Axis, DIKey, DefinitionError, DistageError, Functoid, Injector, Lifecycle, ModuleDef, PendingRelease, PlanningError, ProvisioningError, Reflected, ReleaseError } from '../../src/distage/index.js';
 import { parseFrame } from '../../src/distage/model/origin.js';
 import { definitions } from '../fixtures/(group)/definitions.js';
 import { deferred, flush, rejection, thrown } from '../support/async.js';
@@ -324,5 +324,122 @@ describe('a plan under a partial activation', () => {
     expect(open.toString()).toContain('1. Config := value [mode:test] (the only candidate; mode has no choice)');
     const set = injector.plan(module, [String], { activation: Activation.of(Mode.is('test')) });
     expect(set.steps.map(step => step.undetermined)).toEqual([false, false]);
+  });
+});
+
+describe('something that can be awaited without being a promise', () => {
+  /** Awaitable as `await` understands it: `then` calls back later and returns nothing. */
+  class Later<T> {
+    constructor(private readonly value: T, private readonly log: string[], private readonly name: string) {}
+    then(resolve: (value: T) => void): void {
+      setImmediate(() => {
+        this.log.push(this.name);
+        resolve(this.value);
+      });
+    }
+  }
+  const K = DIKey.token<unknown>('K');
+
+  // `then` was called on it directly, and what `then` returned was taken for a promise
+  it('is awaited when a mapping function returns it, and the resource is released', async () => {
+    const log: string[] = [];
+    const mapped = Functoid.resource([], () => 'connection', value => { log.push(`released ${value}`); }).map(connection => new Later(`rows of ${connection}`, log, 'mapped'));
+    const module = new ModuleDef().make(K).from().functoid(mapped);
+    const locator = await injector.produceAsync(module, [K]);
+    expect(locator.get(K)).toBe('rows of connection');
+    await locator.close();
+    expect(log).toEqual(['mapped', 'released connection']);
+    // the synchronous executor refuses it like any promise, and releases when it has settled
+    log.length = 0;
+    expect(() => injector.produce(module, [K])).toThrow(/the provider of K returned a promise/);
+    expect(log).toEqual([]);
+    await flush();
+    await flush();
+    expect(log).toEqual(['mapped', 'released connection']);
+  });
+
+  it('is refused as the result of the function of run, and the components are released when it has settled', async () => {
+    const log: string[] = [];
+    const module = new ModuleDef().make(K).from().resource([], () => 'pool', () => { log.push('pool closed'); });
+    const error = thrown(() => injector.run(module, [K], () => new Later(1, log, 'result')));
+    expect(error).toBeInstanceOf(DistageError);
+    expect(String(error)).toMatch(/the function returned a promise: use runAsync/);
+    expect(log).toEqual([]);
+    await flush();
+    await flush();
+    expect(log).toEqual(['result', 'pool closed']);
+  });
+
+  it('is awaited as a release: of a chain, the inner one before the outer one', async () => {
+    const log: string[] = [];
+    const chain = Lifecycle.make(() => 1, () => { log.push('outer released'); })
+      .flatMap(n => Lifecycle.make(() => n + 1, () => new Later(undefined, log, 'inner released')));
+    const locator = injector.produce(new ModuleDef().make(K).from().lifecycle([], () => chain), [K]);
+    await locator.close();
+    expect(log).toEqual(['inner released', 'outer released']);
+    // and closeSync says that it could not wait
+    const again = injector.produce(new ModuleDef().make(K).from().resource([], () => 1, () => new Later(undefined, log, 'late')), [K]);
+    const error = thrown(() => again.closeSync()) as ReleaseError;
+    expect(String(error.failures[0]!.cause)).toMatch(/is asynchronous and was not awaited/);
+    await flush();
+  });
+});
+
+describe('the function of run that returns a promise', () => {
+  // the components were released at once, under the function that was still running
+  it('fails the call at once and keeps its components until the promise has settled', async () => {
+    const log: string[] = [];
+    interface Pool { query(sql: string): void }
+    const Pool = DIKey.token<Pool>('Pool');
+    let open = true;
+    const module = new ModuleDef().make(Pool).from().resource(
+      [],
+      (): Pool => ({ query: sql => { log.push(open ? `query ${sql}` : `query ${sql} ON A CLOSED POOL`); } }),
+      () => { open = false; log.push('pool closed'); },
+    );
+    for (const outcome of ['fulfilled', 'rejected']) {
+      open = true;
+      log.length = 0;
+      const work = deferred<void>();
+      const error = thrown(() => injector.run(module, [Pool], async pool => {
+        await work.promise;
+        pool.query('select 1');
+        if (outcome === 'rejected') {
+          throw new Error('late failure');
+        }
+      }));
+      expect(String(error)).toBe('DistageError: distage: the function returned a promise: use runAsync; its components are released when that promise settles');
+      expect(log).toEqual([]);
+      work.resolve();
+      await flush();
+      expect(log).toEqual(['query select 1', 'pool closed']);
+    }
+  });
+});
+
+describe('a failure whose cleanup fails more than once', () => {
+  // two failing releases gave an error inside an error when they were synchronous
+  it('lists the failure and the failures of the releases side by side', async () => {
+    const K = DIKey.token<number>('K');
+    const boom = new Error('cannot map');
+    const first = new Error('inner is stuck');
+    const second = new Error('outer is stuck');
+    const chains = [
+      Lifecycle.make(() => 1, () => { throw second; }).flatMap(() => Lifecycle.make(() => 2, () => { throw first; }).map((): number => { throw boom; })),
+      Lifecycle.make(() => 1, async () => { throw second; }).flatMap(() => Lifecycle.make(() => 2, async () => { throw first; }).map((): number => { throw boom; })),
+    ];
+    for (const chain of chains) {
+      const error = await rejection(() => injector.produceAsync(new ModuleDef().make(K).from().lifecycle([], () => chain), [K])) as ProvisioningError;
+      expect((error.cause as AggregateError).errors).toEqual([boom, first, second]);
+    }
+  });
+
+  it('reaches a direct caller of acquire as an error that can be awaited', async () => {
+    const boom = new Error('cannot map');
+    const lifecycle = Lifecycle.make(() => 1, async () => undefined).map((): number => { throw boom; });
+    const error = thrown(() => lifecycle.acquire());
+    expect(error).toBeInstanceOf(PendingRelease);
+    expect((error as PendingRelease).cause).toBe(boom);
+    expect(await (error as PendingRelease).outcome()).toBe(boom);
   });
 });

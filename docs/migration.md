@@ -23,7 +23,7 @@ Chains (`new ModuleDef().make(A)....make(B)...`) work as before.
 released only this way.
 
 **`produce` is synchronous for real.** A provider that returns a promise makes `produce` fail;
-use `produceAsync` or `runAsync`.
+use `produceAsync` or `runAsync`. The same holds for the function of `run`.
 
 ## Keys
 

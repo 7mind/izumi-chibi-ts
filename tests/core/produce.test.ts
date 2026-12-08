@@ -464,13 +464,14 @@ describe('run', () => {
     expect(log).toEqual(['release Config']);
   });
 
-  it('refuses a function that returns a promise, because its components would be released under it', async () => {
+  it('refuses a function that returns a promise, and releases its components only when that promise has settled', async () => {
     log.length = 0;
     const error = thrown(() => injector.run(module, [Service], async () => 1));
     expect(error).toBeInstanceOf(DistageError);
-    expect(String(error)).toMatch(/the function returned a promise.*use runAsync/);
-    expect(log).toEqual(['release Config']);
+    expect(String(error)).toMatch(/the function returned a promise: use runAsync/);
+    expect(log).toEqual([]);
     await flush();
+    expect(log).toEqual(['release Config']);
   });
 
   it('awaits the function and the releases in runAsync', async () => {

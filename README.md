@@ -231,8 +231,8 @@ of three places, all checked against the constructor by the compiler:
 Projects on legacy decorators can name a parameter with `@Id('name')` instead of naming the key in
 `@Reflected`. A class without a description is accepted only if neither its constructor nor that
 of an ancestor takes parameters; otherwise it is refused rather than constructed with `undefined`.
-(The check sees what `Function.length` reports: parameters after one with a default value are
-invisible to it. Describe such a class.)
+(The check sees what `Function.length` reports: a rest parameter, a parameter with a default value
+and everything after it are invisible to it. Describe such a class.)
 
 ## Axes and activations
 
