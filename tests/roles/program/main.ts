@@ -8,6 +8,8 @@
  *   :fail           a task that fails
  *   :serve          a service that says when it runs and when it has stopped
  *   :stubborn       a service whose stop function never returns
+ *   :twice          a service whose stop function sends the process SIGINT once more, as a parent
+ *                   such as npm passes a Ctrl-C on, and returns when that signal has arrived
  *
  * None of the roles holds a timer, a socket or anything else that keeps a process of Node alive.
  */
@@ -69,12 +71,29 @@ class Stubborn implements RoleService {
   }
 }
 
+class Twice implements RoleService {
+  constructor(private readonly out: Output) {}
+
+  start(): StopService {
+    this.out.line('serving');
+    return () => new Promise<void>(resolve => {
+      // the listener of runMain is older and is called first
+      process.once('SIGINT', () => {
+        this.out.line('repeated');
+        resolve();
+      });
+      process.kill(process.pid, 'SIGINT');
+    });
+  }
+}
+
 const roles: readonly ((module: ModuleDef) => ModuleDef)[] = [
   module => makeTask(module, Echo, { id: 'echo', freeArgs: true }).from().type(Echo, [Output]),
   module => makeTask(module, Flood, { id: 'flood', freeArgs: true }).from().type(Flood, [Output]),
   module => makeTask(module, Fail, { id: 'fail' }).from().type(Fail),
   module => makeService(module, Serve, { id: 'serve' }).from().type(Serve, [Output]),
   module => makeService(module, Stubborn, { id: 'stubborn' }).from().type(Stubborn, [Output]),
+  module => makeService(module, Twice, { id: 'twice' }).from().type(Twice, [Output]),
 ];
 
 await runMain(new RoleApp({ name: 'program', version: '1', module: roles.reduce((module, add) => add(module), new ModuleDef()) }));

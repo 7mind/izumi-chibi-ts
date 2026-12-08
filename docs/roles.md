@@ -239,9 +239,13 @@ service to start, changes nothing: the work was done.
 | `exitImmediately` | stops the services as soon as all of them have started | the launch waits as in step 8 |
 
 `runMain(app)` is `run` for a program of Node: the command line is that of the process, and SIGINT
-and SIGTERM abort the signal. A second signal ends the process at once, with the status 130 for
-SIGINT and 143 for SIGTERM; `runMain` exits itself and does not leave this to the default effect
-of the signal, which the first process of a container does not have. What the roles print goes to the standard output and the log to the
+and SIGTERM abort the signal. A signal that follows the first within half a second
+(`SIGNAL_REPETITION_MS`) repeats that request and is ignored: a terminal sends Ctrl-C to every
+process of the foreground group, and a parent such as npm passes it on once more, so one request
+arrives as two signals. A later signal ends the process at once, with the status 130 for SIGINT
+and 143 for SIGTERM; `runMain` exits itself and does not leave this to the default effect of the
+signal, which the first process of a container does not have. Whoever wants to force the end
+presses Ctrl-C again after that half second. What the roles print goes to the standard output and the log to the
 standard error; colours are on when the standard output is a terminal, `NO_COLOR` is empty or
 absent and `TERM` is not `dumb`. The process stays alive while the launch runs, whatever its roles
 hold: a promise that waits does not keep a process of Node alive. When the launch is over and what
@@ -606,7 +610,7 @@ The behaviour is that of Gore's `docs/roles.md` except for what this table lists
 | The list of roles in a message | `name, kind key, defined at file:line` | `name, kind key (at file:line:column)` | the form of a position in the messages of the core |
 | The logger | `*slog.Logger` | the interface `Logger` of this package, made by `createLogger` | there is no structured logger in the standard library |
 | A log that cannot be written | `slog` drops the write | the first failure is a failure of the launch, reported at its end; the launch goes on meanwhile | the log goes to a function of the caller, and what that throws must not go unnoticed |
-| A second signal | has its default effect | `runMain` exits with the status 130 or 143 | the first process of a container has no default effect |
+| A second signal | has its default effect | within half a second of the first it is ignored; later `runMain` exits with the status 130 or 143 | one Ctrl-C arrives twice under npm; the first process of a container has no default effect |
 | One component under two role names, or with a definition that does not declare the role | not examined | a mistake | the name would launch a component that was declared as something else |
 | Where roles print | an `io.Writer` with `Colors` | `Output` with `write`, `line` and `colors`; `run` hands the text to a function | the language has no writer that is not one of a runtime |
 | A panic in a role | a `PanicError` with the stack | the thrown value is the cause as it is; the log has its stack at the level `debug` | exceptions are the errors of the language |
@@ -626,11 +630,8 @@ The behaviour is that of Gore's `docs/roles.md` except for what this table lists
   when they are all made.
 - Nothing bounds the time of `start`, of a stop function or of a release. A role that does not
   return keeps the launch from going on, and a service that does not stop keeps it from ending; in
-  a program a second signal ends the process.
+  a program a signal that comes more than half a second after the first ends the process.
 - `run` does not keep a process of Node alive while it waits; `runMain` does.
-- A program that is started through `npm run` in a terminal receives one Ctrl-C as two SIGINTs,
-  from the terminal and from npm: the second one ends it while its services are still being
-  stopped. Start it with `node` where that matters.
 - `runMain` does not handle a standard output or a standard error that was closed by its reader or
   cannot be written to: Node reports the failed write (`EPIPE`, `ENOSPC`) as an uncaught error and
   the process ends with the services not stopped.

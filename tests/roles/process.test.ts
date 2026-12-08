@@ -9,10 +9,14 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SIGNAL_REPETITION_MS } from '../../src/roles/index.js';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 /** Signals are delivered to a process on POSIX systems only. */
 const posix = process.platform !== 'win32';
+
+/** How long after the repetition interval the test sends the signal that must end the program, in milliseconds. */
+const AFTER_THE_INTERVAL_MS = 150;
 
 interface Ended {
   readonly code: number | null;
@@ -67,8 +71,9 @@ class Program {
   }
 }
 
-// Nothing here waits for a time to pass: a test waits for what the program prints and for its end.
-// The limit is for a machine that is slow to start a process.
+// A test waits for what the program prints and for its end. One test also lets time pass, because
+// the rule it checks is about time; being late cannot make it fail. The limit is for a machine
+// that is slow to start a process.
 describe('a role application as a program', { timeout: 60_000 }, () => {
   // The program imports the sources. It is compiled by tsc into a directory of its own under
   // build/, as the examples are, and run by node, as the program of a user is.
@@ -139,12 +144,24 @@ describe('a role application as a program', { timeout: 60_000 }, () => {
     expect(code).toBe(0);
   });
 
-  it.runIf(posix)('is ended at once by a second signal, also while a service refuses to stop', async () => {
+  it.runIf(posix)('takes a signal that is repeated at once for the same request, as one Ctrl-C arrives under npm', async () => {
+    const program = start(':twice');
+    await program.printed('serving\n');
+    program.send('SIGINT');
+    // the service sends the process the signal a second time while it stops, and stops when it has arrived
+    const { code, signal, stdout } = await program.ended;
+    expect([code, signal, stdout]).toEqual([0, null, 'serving\nrepeated\n']);
+  });
+
+  it.runIf(posix)('is ended at once by a signal that comes after the repetition interval, also while a service refuses to stop', async () => {
     const program = start(':stubborn');
     await program.printed('serving\n');
     program.send('SIGINT');
     // the launch is shutting down, and will never be done
     await program.printed('stopping\n');
+    // The program has handled the first signal. A signal that it gets later than the interval
+    // from then on is no repetition; a test that is slow only makes it later still.
+    await new Promise(resolve => setTimeout(resolve, SIGNAL_REPETITION_MS + AFTER_THE_INTERVAL_MS));
     program.send('SIGINT');
     const { code, signal, stdout } = await program.ended;
     // the launcher ends the process itself, with the status of a process that SIGINT ended: it does not

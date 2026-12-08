@@ -53,6 +53,6 @@ export type { LogFields, LogFormat, LogLevel, LogRecord, LoggerSettings } from '
 export { CommandLineError, LaunchError } from './errors.js';
 export type { LaunchFailure, LaunchPhase } from './errors.js';
 export { ALL_ROLES_ROLE, ALL_TASKS_ROLE, HELP_ROLE, bundledRoles } from './bundled.js';
-export { HOST_SIGNALS, runMain } from './main.js';
+export { HOST_SIGNALS, SIGNAL_REPETITION_MS, runMain } from './main.js';
 export type { HostProcess, HostSignal, HostStream } from './main.js';
 export type { AbortSignalLike, LaunchSignal } from './signal.js';

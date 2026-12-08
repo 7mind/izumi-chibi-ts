@@ -279,6 +279,7 @@ describe('runMain and a second signal', () => {
     readonly stdout = { write: (_text: string, done?: () => void): void => done?.() };
     readonly stderr = this.stdout;
     readonly exits: number[] = [];
+    seconds = 0;
     private readonly listeners = new Map<HostSignal, Set<() => void>>([['SIGINT', new Set()], ['SIGTERM', new Set()]]);
 
     on(signal: HostSignal, listener: () => void): void {
@@ -289,6 +290,9 @@ describe('runMain and a second signal', () => {
     }
     exit(status: number): void {
       this.exits.push(status);
+    }
+    uptime(): number {
+      return this.seconds;
     }
     /** Returns whether anybody handled the signal: the first process of a container ignores one that nobody handles. */
     receive(signal: HostSignal): boolean {
@@ -303,7 +307,7 @@ describe('runMain and a second signal', () => {
     ['SIGINT', 'SIGINT', 130],
     ['SIGINT', 'SIGTERM', 143],
     ['SIGTERM', 'SIGINT', 130],
-  ])('ends the process itself: %s, then %s exits with status %i while a service refuses to stop', async (first, second, status) => {
+  ])('ends the process itself: %s, then %s after the repetition interval exits with status %i while a service refuses to stop', async (first, second, status) => {
     const up = deferred<void>();
     const stuck = deferred<void>();
     const fixture = new Fixture().serviceOf('s', { start: () => up.resolve(), stop: () => stuck.promise });
@@ -314,6 +318,8 @@ describe('runMain and a second signal', () => {
     expect(host.receive(first)).toBe(true);
     await flush();
     expect([fixture.journal.events, host.exits]).toEqual([['start s()', 'stop s'], []]);
+    // later than a repetition of the first signal would come
+    host.seconds = 1;
     expect(host.receive(second)).toBe(true);
     expect(host.exits).toEqual([status]);
     // a real process is gone now; this one lets the launch come to its end

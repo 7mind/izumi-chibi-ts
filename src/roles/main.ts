@@ -8,6 +8,15 @@ export const HOST_SIGNALS = Object.freeze(['SIGINT', 'SIGTERM'] as const);
 /** A signal of a process that asks a role application to end. */
 export type HostSignal = (typeof HOST_SIGNALS)[number];
 
+/**
+ * For how long after the first signal another one counts as the same request, in milliseconds.
+ * One request often arrives as several signals: a terminal sends Ctrl-C to every process of the
+ * foreground group, and a parent such as npm passes it on once more.
+ */
+export const SIGNAL_REPETITION_MS = 500;
+
+const MILLISECONDS_PER_SECOND = 1000;
+
 /** What {@link runMain} uses of the standard output and of the standard error of a process. */
 export interface HostStream {
   /** Writes the text; calls `done` when the text has left the process, or cannot leave it any more. */
@@ -30,6 +39,8 @@ export interface HostProcess {
   off(signal: HostSignal, listener: () => void): unknown;
   /** Ends the process with the status. */
   exit(status: number): unknown;
+  /** For how long the process has run, in seconds, on a clock that only goes forward. */
+  uptime(): number;
 }
 
 /** How many elements of `argv` precede the arguments of the application: the runtime and the program. */
@@ -114,8 +125,9 @@ function interruption(signal: HostSignal): Error {
  *     await runMain(app);
  *
  * SIGINT and SIGTERM abort the signal of the launch, so the services are stopped and everything
- * is released. A second signal ends the process at once, with the status 130 for SIGINT and 143
- * for SIGTERM. What the roles print goes to the standard output and the log of the launcher to the
+ * is released. A signal that follows the first within {@link SIGNAL_REPETITION_MS} repeats that
+ * request and is ignored; a later one ends the process at once, with the status 130 for SIGINT
+ * and 143 for SIGTERM. What the roles print goes to the standard output and the log of the launcher to the
  * standard error. The process stays alive while the launch runs, whatever its roles hold. When
  * the launch is over and what was written has left the process, the process exits with status 0,
  * or with status 1 after the error was printed to the standard error.
@@ -133,21 +145,30 @@ async function runIn(app: RoleApp, host: HostProcess): Promise<void> {
   if (controller === undefined) {
     throw new DistageError('roles: runMain needs an AbortController to turn the signals of the process into the end of the launch, and this environment has none');
   }
+  // asked for here and not at the first signal: a listener of a signal has nobody to report a failure to
+  if (typeof host.uptime !== 'function') {
+    throw new DistageError('roles: runMain needs the uptime of the process to tell a repeated signal from a later one, and this process has none');
+  }
   const unlisten = (): void => {
     for (const [signal, listener] of listeners) {
       host.off(signal, listener);
     }
   };
-  let asked = false;
+  /** The uptime of the process at the first signal, in seconds. */
+  let askedAt: number | undefined;
   const listeners = HOST_SIGNALS.map(signal => [signal, (): void => {
-    if (asked) {
-      // The second signal ends the process at once. Its default effect cannot be left to do that:
-      // the first process of a container ignores a signal that nobody handles.
-      host.exit(EXIT_BY_SIGNAL[signal]);
+    if (askedAt === undefined) {
+      askedAt = host.uptime();
+      controller.abort(interruption(signal));
       return;
     }
-    asked = true;
-    controller.abort(interruption(signal));
+    if ((host.uptime() - askedAt) * MILLISECONDS_PER_SECOND < SIGNAL_REPETITION_MS) {
+      // the same request once more: see SIGNAL_REPETITION_MS
+      return;
+    }
+    // A later signal ends the process at once. Its default effect cannot be left to do that:
+    // the first process of a container ignores a signal that nobody handles.
+    host.exit(EXIT_BY_SIGNAL[signal]);
   }] as const);
   const release = keepAlive();
 

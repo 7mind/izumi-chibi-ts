@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { DistageError, ModuleDef } from '../../src/distage/index.js';
-import { HOST_SIGNALS, type HostProcess, type HostSignal, type HostStream, Output, RoleApp, makeTask, runMain } from '../../src/roles/index.js';
+import { HOST_SIGNALS, type HostProcess, type HostSignal, type HostStream, Output, RoleApp, SIGNAL_REPETITION_MS, makeTask, runMain } from '../../src/roles/index.js';
 import { deferred, flush, rejection } from '../support/async.js';
 import { Fixture, Task, descriptor, str } from '../support/roles.js';
 
@@ -48,6 +48,8 @@ class FakeProcess implements HostProcess {
   readonly stdout: FakeStream;
   readonly stderr: FakeStream;
   readonly exits: number[] = [];
+  /** For how long the process has run, in seconds: the test moves it. */
+  seconds = 100;
   private readonly listeners = new Map<HostSignal, (() => void)[]>(HOST_SIGNALS.map(signal => [signal, []]));
 
   constructor(args: readonly string[], options?: FakeOptions) {
@@ -69,6 +71,10 @@ class FakeProcess implements HostProcess {
 
   exit(status: number): void {
     this.exits.push(status);
+  }
+
+  uptime(): number {
+    return this.seconds;
   }
 
   /** The process receives a signal. Returns whether somebody listened: if not, a real process would end. */
@@ -160,7 +166,7 @@ describe('runMain', () => {
         aborted.addEventListener('abort', () => seen.push(aborted.reason));
         up.resolve();
       },
-      // the process still listens while the launch shuts down: a second signal ends it
+      // the process still listens while the launch shuts down: a later signal ends it
       stop: () => {
         seen.push(host.listening());
       },
@@ -184,6 +190,77 @@ describe('runMain', () => {
     // a requested end is not a failure
     expect(host.stderr.text).toMatch(/^time=\S+ level=WARN msg="Termination requested"\n$/);
     expect(host.exits).toEqual([0]);
+  });
+
+  /** A launch of one service that is asked to end at second 100 and does not stop before the test says so. */
+  async function stopping(first: HostSignal): Promise<{ host: FakeProcess; fixture: Fixture; running: Promise<void>; stop(): void }> {
+    const up = deferred<void>();
+    const stopped = deferred<void>();
+    const fixture = new Fixture().serviceOf('s', { start: () => up.resolve(), stop: () => stopped.promise });
+    const host = new FakeProcess(['-ll', 'error', ':s']);
+    const running = runMain(fixture.app(), host);
+    await up.promise;
+    await flush();
+    host.receive(first);
+    await flush();
+    expect([fixture.journal.events, host.exits]).toEqual([['start s()', 'stop s'], []]);
+    return { host, fixture, running, stop: () => stopped.resolve() };
+  }
+
+  // A terminal sends Ctrl-C to every process of the foreground group, and a parent such as npm
+  // passes it on once more: one request arrives as two signals.
+  it('takes a signal that follows the first within the repetition interval for the same request', async () => {
+    expect(SIGNAL_REPETITION_MS).toBe(500);
+    const { host, fixture, running, stop } = await stopping('SIGINT');
+    host.seconds = 100.001;
+    host.receive('SIGINT');
+    host.seconds = 100.3;
+    host.receive('SIGTERM');
+    host.seconds = 100.499;
+    host.receive('SIGINT');
+    await flush();
+    // nothing ended the process, and the launch is still shutting down as the first signal asked
+    expect([fixture.journal.events, host.exits, host.listening()]).toEqual([['start s()', 'stop s'], [], { SIGINT: 1, SIGTERM: 1 }]);
+    stop();
+    await running;
+    expect([fixture.journal.events, host.exits]).toEqual([['start s()', 'stop s'], [0]]);
+  });
+
+  it.each<[HostSignal, HostSignal, number, number]>([
+    ['SIGINT', 'SIGINT', 100.5, 130],
+    ['SIGINT', 'SIGTERM', 100.6, 143],
+    ['SIGTERM', 'SIGINT', 3700, 130],
+    ['SIGTERM', 'SIGTERM', 100.5, 143],
+  ])('is ended at once by a signal after the interval: %s, then %s at second %d exits with status %i', async (first, later, at, status) => {
+    const { host, running, stop } = await stopping(first);
+    host.seconds = at;
+    host.receive(later);
+    // at once: the service has not stopped
+    expect(host.exits).toEqual([status]);
+    stop();
+    await running;
+  });
+
+  it('measures the interval from the first signal, not from the last one that it ignored', async () => {
+    const { host, running, stop } = await stopping('SIGINT');
+    host.seconds = 100.3;
+    host.receive('SIGINT');
+    expect(host.exits).toEqual([]);
+    host.seconds = 100.6;
+    host.receive('SIGINT');
+    expect(host.exits).toEqual([130]);
+    stop();
+    await running;
+  });
+
+  it('refuses a process that cannot tell for how long it has run, before it launches anything', async () => {
+    const fixture = new Fixture().task('t');
+    const host = new FakeProcess([':t']);
+    Object.defineProperty(host, 'uptime', { value: undefined });
+    const error = await rejection(() => runMain(fixture.app(), host));
+    expect(error).toBeInstanceOf(DistageError);
+    expect((error as Error).message).toBe('roles: runMain needs the uptime of the process to tell a repeated signal from a later one, and this process has none');
+    expect([fixture.journal.events, host.exits, host.listening()]).toEqual([[], [], NOT_LISTENING]);
   });
 
   it('exits when what was written has left the process, and not before', async () => {
