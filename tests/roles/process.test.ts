@@ -1,7 +1,7 @@
 /**
  * `runMain` in a real process. The fake process of `main.test.ts` shows what `runMain` asks of a
  * process; these tests show that Node answers as `runMain` expects: a signal reaches the listener,
- * a second signal ends the process once the listeners are gone, and what was written arrives
+ * a second signal ends the process at once, and what was written arrives
  * before the process exits.
  */
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
@@ -147,6 +147,8 @@ describe('a role application as a program', { timeout: 60_000 }, () => {
     await program.printed('stopping\n');
     program.send('SIGINT');
     const { code, signal, stdout } = await program.ended;
-    expect([code, signal, stdout]).toEqual([null, 'SIGINT', 'serving\nstopping\n']);
+    // the launcher ends the process itself, with the status of a process that SIGINT ended: it does not
+    // rely on the default effect of the signal, which the first process of a container does not have
+    expect([code, signal, stdout]).toEqual([130, null, 'serving\nstopping\n']);
   });
 });

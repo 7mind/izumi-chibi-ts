@@ -1,4 +1,4 @@
-distage: [RunAllRoles, RunAllTasks, Api, Help, Seed] can be planned under every activation (13 cases examined)
+distage: [RunAllRoles, RunAllTasks, Api, Help, Seed] can be planned under every activation (14 cases examined)
 connect to the database
 order 1 for alice: 100, kept in the database
 order 2 for bob: 200, kept in the database

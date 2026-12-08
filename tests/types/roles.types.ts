@@ -162,6 +162,7 @@ export function describe(failure: LaunchFailure): string {
     case 'interrupt':
       return failure.role ?? 'before the components were constructed';
     case 'release':
+    case 'log':
     case 'shutdown': {
       const none: undefined = failure.role;
       return String(none);

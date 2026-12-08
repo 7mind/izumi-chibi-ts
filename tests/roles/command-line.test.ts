@@ -76,14 +76,16 @@ describe('a command line is refused', () => {
     ]);
     expect(error.hints).toHaveLength(2);
     expect(error.hints[0]).toMatch(/^Available roles:\n\[ \] known, task Task@known \(at .*\)\n\[ \] strict, task Task@strict \(at .*\)\n\[ \] svc, service Service@svc \(at .*\)$/);
-    expect(error.hints[1]).toBe(EXAMPLE);
+    // the format of a command line, without its last line: this application has no role that prints the help
+    expect(EXAMPLE).toMatch(/\n\nTry ':help' to get application specific help$/);
+    expect(error.hints[1]).toBe(EXAMPLE.slice(0, EXAMPLE.lastIndexOf('\n\n')));
     expect(error.message).toBe([
       'the command line has 8 problems:',
       ...error.problems.map((problem, i) => `  ${i + 1}. ${problem}`),
       '',
       error.hints[0],
       '',
-      EXAMPLE,
+      error.hints[1],
     ].join('\n'));
     expect(Object.isFrozen(error.problems)).toBe(true);
     expect(fixture.journal.events).toEqual([]);

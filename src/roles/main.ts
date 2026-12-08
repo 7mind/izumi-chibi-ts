@@ -38,6 +38,9 @@ const ARGV_PREFIX = 2;
 const EXIT_SUCCESS = 0;
 const EXIT_FAILURE = 1;
 
+/** The status of a process that a signal ended, as shells have it: 128 plus the number of the signal. */
+const EXIT_BY_SIGNAL: Readonly<Record<HostSignal, number>> = Object.freeze({ SIGINT: 130, SIGTERM: 143 });
+
 /** The name by which the reason of an abort is recognised, as in the errors of `fetch`. */
 const ABORT_ERROR_NAME = 'AbortError';
 
@@ -111,8 +114,8 @@ function interruption(signal: HostSignal): Error {
  *     await runMain(app);
  *
  * SIGINT and SIGTERM abort the signal of the launch, so the services are stopped and everything
- * is released; from the first signal on the process no longer listens, so a second one ends it at
- * once. What the roles print goes to the standard output and the log of the launcher to the
+ * is released. A second signal ends the process at once, with the status 130 for SIGINT and 143
+ * for SIGTERM. What the roles print goes to the standard output and the log of the launcher to the
  * standard error. The process stays alive while the launch runs, whatever its roles hold. When
  * the launch is over and what was written has left the process, the process exits with status 0,
  * or with status 1 after the error was printed to the standard error.
@@ -135,9 +138,15 @@ async function runIn(app: RoleApp, host: HostProcess): Promise<void> {
       host.off(signal, listener);
     }
   };
+  let asked = false;
   const listeners = HOST_SIGNALS.map(signal => [signal, (): void => {
-    // from now on a signal has its default effect: it ends the process
-    unlisten();
+    if (asked) {
+      // The second signal ends the process at once. Its default effect cannot be left to do that:
+      // the first process of a container ignores a signal that nobody handles.
+      host.exit(EXIT_BY_SIGNAL[signal]);
+      return;
+    }
+    asked = true;
     controller.abort(interruption(signal));
   }] as const);
   const release = keepAlive();

@@ -21,8 +21,6 @@ export interface Shutdown {
   readonly initiator: ShutdownInitiator;
   /** Tells whether the end was asked for. */
   initiated(): boolean;
-  /** The cause of the first call; undefined when there was no call or no cause. */
-  cause(): unknown;
   /**
    * Calls the function once when the end is asked for; never when it was asked for already.
    * Returns the function that withdraws the request.
@@ -30,24 +28,30 @@ export interface Shutdown {
   onInitiated(listener: () => void): () => void;
 }
 
-/** The shutdown of one launch. Its state belongs to that launch and to nothing else. */
-export function newShutdown(): Shutdown {
-  let request: { readonly cause: unknown } | undefined;
+/**
+ * The shutdown of one launch. Its state belongs to that launch and to nothing else. `onCause`
+ * receives the cause of the first call when it has one, at the moment of the call: whenever that
+ * is, the cause is a failure of the launch from then on.
+ */
+export function newShutdown(onCause: (cause: unknown) => void): Shutdown {
+  let requested = false;
   const listeners = new Set<() => void>();
   return {
     initiator: Object.freeze({
       initiate: (cause?: unknown): void => {
-        if (request !== undefined) {
+        if (requested) {
           return;
         }
-        request = { cause };
+        requested = true;
+        if (cause !== undefined) {
+          onCause(cause);
+        }
         const waiting = [...listeners];
         listeners.clear();
         waiting.forEach(listener => listener());
       },
     }),
-    initiated: () => request !== undefined,
-    cause: () => request?.cause,
+    initiated: () => requested,
     onInitiated: listener => {
       listeners.add(listener);
       return () => {

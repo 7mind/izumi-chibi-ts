@@ -13,8 +13,11 @@ export interface RoleTask {
   start(args: EntrypointArgs, signal: LaunchSignal): void | PromiseLike<void>;
 }
 
-/** Stops a service that runs. The launcher waits for the promise it returns. */
-export type StopService = () => void | PromiseLike<void>;
+/**
+ * Stops a service that runs. The launcher waits for what it returns, if that is a promise, and
+ * ignores it otherwise: `() => server.close()` is a stop function whatever `close` returns.
+ */
+export type StopService = () => unknown;
 
 /** A role that keeps running until the application is stopped, such as a server or a consumer. */
 export interface RoleService {
@@ -115,7 +118,12 @@ export function descriptorProblems(descriptor: RoleDescriptor): string[] {
   } else if (id.startsWith(ROLE_PREFIX) || NOT_IN_A_ROLE_NAME.test(id)) {
     problems.push(`the role name ${JSON.stringify(id)} must not start with a colon or contain a space`);
   }
-  const mistakes = descriptor.options?.error();
+  const options: unknown = descriptor.options;
+  if (options !== undefined && !(options instanceof ParserDef)) {
+    problems.push('the options of a role are a ParserDef');
+    return problems;
+  }
+  const mistakes = options === undefined ? undefined : options.error();
   if (mistakes !== undefined) {
     problems.push(...mistakes.problems.map(problem => `the options of the role ${JSON.stringify(id)}: ${problem}`));
   }

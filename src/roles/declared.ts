@@ -52,9 +52,10 @@ function allOptions(application: ParserDef | undefined): ParserDef {
 
 /**
  * Reads what an application declares. Throws a `DefinitionError` that lists every mistake in the
- * declarations: axes of one name that disagree, roles that are declared wrongly or share a name,
- * options that are declared wrongly, and required roles that the application does not have or
- * that are given arguments which they do not take.
+ * declarations: axes of one name that disagree, in the module or between it and the default
+ * activation, roles that are declared wrongly or share a name or a component, options that are
+ * declared wrongly, and required roles that the application does not have or that are given
+ * arguments which they do not take.
  */
 export function readDeclared(definition: RoleAppDefinition): Declared {
   const { module } = definition;
@@ -76,6 +77,17 @@ export function readDeclared(definition: RoleAppDefinition): Declared {
     problems.push(...mistakes.problems.map(problem => ({ message: `the options of the application are declared wrongly: ${problem}`, origin: undefined })));
   }
 
+  // the default activation declares axes as the definitions of the module do, and must agree with them
+  const axes: Axis[] = [...module.axes()];
+  for (const { axis } of definition.defaultActivation?.points ?? []) {
+    const declaredAxis = axes.find(candidate => candidate.name === axis.name);
+    if (declaredAxis === undefined) {
+      axes.push(axis);
+    } else if (declaredAxis.choices.join('\n') !== axis.choices.join('\n')) {
+      problems.push({ message: `the axis ${axis.name} is declared with the choices [${declaredAxis.choices.join(', ')}] and with [${axis.choices.join(', ')}], by the default activation`, origin: undefined });
+    }
+  }
+
   const available = new RolesInfo(roles.available, []);
   for (const required of definition.requiredRoles ?? []) {
     const role = available.find(required.role);
@@ -87,5 +99,5 @@ export function readDeclared(definition: RoleAppDefinition): Declared {
   if (problems.length > 0) {
     throw new DefinitionError(problems);
   }
-  return { roles, options, axes: module.axes() };
+  return { roles, options, axes };
 }

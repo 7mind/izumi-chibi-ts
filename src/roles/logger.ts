@@ -95,6 +95,48 @@ export function createLogger(settings: LoggerSettings): Logger {
   });
 }
 
+/**
+ * A logger that cannot change what its caller does: what the logger throws, because its clock or
+ * the function it writes with failed, is given to `onFailure` instead, the first time only. The
+ * launcher logs through such a logger, so that a log that cannot be written never leaves a service
+ * running or hides the failure of a role.
+ */
+export function guardedLogger(logger: Logger, onFailure: (cause: unknown) => void): Logger {
+  let failed = false;
+  const report = (cause: unknown): void => {
+    if (!failed) {
+      failed = true;
+      onFailure(cause);
+    }
+  };
+  const log = (level: LogLevel, message: string, fields?: LogFields): void => {
+    try {
+      logger.log(level, message, fields);
+    } catch (cause) {
+      report(cause);
+    }
+  };
+  const enabled = (level: LogLevel): boolean => {
+    try {
+      return logger.enabled(level);
+    } catch (cause) {
+      report(cause);
+      return false;
+    }
+  };
+  const at = (level: LogLevel) => (message: string, fields?: LogFields): void => log(level, message, fields);
+  return Object.freeze({
+    log,
+    trace: at('trace'),
+    debug: at('debug'),
+    info: at('info'),
+    warn: at('warn'),
+    error: at('error'),
+    critical: at('critical'),
+    enabled,
+  });
+}
+
 /** The keys of a record that every line of the log has. */
 const TIME_KEY = 'time';
 const LEVEL_KEY = 'level';
@@ -107,9 +149,9 @@ function quoted(text: string): string {
   return BARE.test(text) ? text : JSON.stringify(text);
 }
 
-/** The time of a record; a clock that gives no valid date does not make the logger fail. */
+/** The time of a record; a clock that gives no valid date, or no date at all, does not make the logger fail. */
 function timestamp(time: Date): string {
-  return Number.isNaN(time.getTime()) ? String(time) : time.toISOString();
+  return time instanceof Date && !Number.isNaN(time.getTime()) ? time.toISOString() : String(time);
 }
 
 /** The JSON text of a value, or undefined where JSON has none: for a cycle, a function, a symbol. */
@@ -121,7 +163,11 @@ function jsonOf(value: unknown): string | undefined {
   }
 }
 
-function textValue(value: unknown): string {
+/** What stands for an array inside itself. */
+const CYCLE = '[...]';
+
+/** `within` are the arrays that are being written: one that contains itself is written once. */
+function textValue(value: unknown, within: readonly unknown[]): string {
   switch (typeof value) {
     case 'string':
       return value;
@@ -140,7 +186,7 @@ function textValue(value: unknown): string {
     return describeCause(value);
   }
   if (Array.isArray(value)) {
-    return `[${value.map(textValue).join(' ')}]`;
+    return within.includes(value) ? CYCLE : `[${value.map(element => textValue(element, [...within, value])).join(' ')}]`;
   }
   return jsonOf(value) ?? describeCause(value);
 }
@@ -152,16 +198,17 @@ function textValue(value: unknown): string {
  *
  * The time, the level and the message come first, then the fields in their order. A string is
  * written as it is; numbers, booleans, `null` and `undefined` by their names; an error as its
- * name and message; an array as its elements between brackets, separated by spaces; anything
- * else as JSON. A key or a value that is empty or has a space, a quote, an equals sign or a
- * control character is quoted as a JSON string.
+ * name and message, and an error of this library as its message alone, which says what it is; an
+ * array as its elements between brackets, separated by spaces; anything else as JSON. A key or a
+ * value that is empty or has a space, a quote, an equals sign or a control character is quoted as
+ * a JSON string.
  */
 export function formatText(record: LogRecord): string {
   const pairs: (readonly [string, string])[] = [
     [TIME_KEY, timestamp(record.time)],
     [LEVEL_KEY, record.level.toUpperCase()],
     [MESSAGE_KEY, record.message],
-    ...Object.entries(record.fields).map(([key, value]) => [key, textValue(value)] as const),
+    ...Object.entries(record.fields).map(([key, value]) => [key, textValue(value, [])] as const),
   ];
   return pairs.map(([key, value]) => `${quoted(key)}=${quoted(value)}`).join(' ');
 }
@@ -173,8 +220,9 @@ export function formatText(record: LogRecord): string {
  *
  * The time, the level and the message come first, then the fields in their order. A field named
  * like one of the three is written as well, after them: the line then has the name twice, as a
- * line of the text format has. An error is written as its name and message, a big integer as its
- * digits, and what JSON cannot express (`undefined`, a function, a cycle) as `null` or as a text.
+ * line of the text format has. An error is written as its name and message (an error of this
+ * library as its message alone), a big integer as its digits, and what JSON cannot express
+ * (`undefined`, a function, a cycle) as `null` or as a text.
  */
 export function formatJson(record: LogRecord): string {
   const members: (readonly [string, unknown])[] = [

@@ -74,10 +74,9 @@ export async function startServices(services: readonly Entrypoint[], signal: Lau
 
 /**
  * Stops services in the reverse order of their start, one after another. Every one of them is
- * stopped, whatever the others do; the failures are returned.
+ * stopped, whatever the others do; each failure is given to `record` when it happens.
  */
-export async function stopServices(running: readonly RunningService[], log: Logger): Promise<LaunchFailure[]> {
-  const failures: LaunchFailure[] = [];
+export async function stopServices(running: readonly RunningService[], log: Logger, record: (failure: LaunchFailure) => void): Promise<void> {
   for (const { id, stop } of [...running].reverse()) {
     if (stop === undefined) {
       continue;
@@ -85,11 +84,10 @@ export async function stopServices(running: readonly RunningService[], log: Logg
     try {
       await stop();
     } catch (cause) {
-      failures.push({ phase: 'stop', role: id, cause });
+      record({ phase: 'stop', role: id, cause });
       log.error('Role failed to stop', { role: id, error: describeCause(cause) });
       continue;
     }
     log.info('Role stopped', { role: id });
   }
-  return failures;
 }

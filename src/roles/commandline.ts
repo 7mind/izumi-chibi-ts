@@ -13,6 +13,9 @@ const DEFAULT_LOG_FORMAT: LogFormat = 'text';
 /** The advice that follows a problem with options, where the application has the role that prints the help. */
 const TRY_HELP = `Try ':${HELP_ROLE.id}' to get application specific help`;
 
+/** The format of a command line as the parser describes it, for an application that has no role that prints the help. */
+const FORMAT_WITHOUT_ADVICE = EXAMPLE.endsWith(TRY_HELP) ? EXAMPLE.slice(0, -TRY_HELP.length).trimEnd() : EXAMPLE;
+
 /** A role of a launch with the arguments it is started with. */
 export interface LaunchedRole {
   readonly role: RoleBinding;
@@ -110,7 +113,7 @@ export function acceptCommandLine(commandLine: readonly string[], declared: Decl
     }
   }
   const selection = unknown.length > 0
-    ? [`unknown roles: ${unknown.join(', ')}`]
+    ? [`unknown roles: ${[...new Set(unknown)].join(', ')}`]
     : roles.length === 0
       ? ['no roles selected to launch, please select roles with the syntax `:roleName` on the command line']
       : [];
@@ -120,7 +123,7 @@ export function acceptCommandLine(commandLine: readonly string[], declared: Decl
     const aboutOptions = globalUsage.length + rolesUsage.length > 0;
     throw new CommandLineError(problems, [
       ...(selection.length > 0 ? [roleList(available)] : []),
-      ...(duplicated.length > 0 ? [EXAMPLE] : []),
+      ...(duplicated.length > 0 ? [all.find(HELP_ROLE.id) !== undefined ? EXAMPLE : FORMAT_WITHOUT_ADVICE] : []),
       // the format of a command line, when it is shown, ends with this advice already
       ...(aboutOptions && duplicated.length === 0 && all.find(HELP_ROLE.id) !== undefined ? [TRY_HELP] : []),
     ]);

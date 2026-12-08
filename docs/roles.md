@@ -54,16 +54,19 @@ returns nothing passes as either, since a service may have nothing to stop. The 
 roles of an application by reading the bindings of its module, where a role carries the marker
 `roleMarker`; nothing is registered elsewhere.
 
-- A role is identified by its name. Two components under one name are a mistake that every launch
-  and every check reports.
+- A role is a name and a component. Two components under one name are a mistake that every launch
+  and every check reports, and so are two names for one component.
 - A role may be bound under several conditions, like any component. It is then one role, and the
   activation decides which binding makes it. The bindings of one role must declare it alike: the
-  same kind, and descriptors with equal fields and the same `options`.
+  same kind, and descriptors with equal fields and the same `options`. Every definition of the
+  component of a role declares the role: a plain `make` of the same key beside it is a mistake,
+  as the name would launch, under some activation, a component that was not declared as the role.
 - A binding that overrides the binding of a role with `overriddenBy` replaces it as a whole. If the
   new binding is not declared with `makeTask` or `makeService`, the component is no longer a role.
 - What `start` of a task gives back is not looked at, and of what `start` of a service gives back
   only a function counts. This is what the compiler does with a function that is declared to
-  return `void`: it may return something, and nobody may rely on it.
+  return `void`: it may return something, and nobody may rely on it. A stop function may return
+  anything, `() => server.close()` for example; the launcher waits for it if it is a promise.
 - Roles are read from the module of the application. A binding in the module of a subcontext is
   not a role.
 
@@ -159,14 +162,17 @@ line without the name of the program, as a list.
 1. It reads what the application declares: its roles, its options, its axes and its required
    roles. A mistake in a declaration ends every launch with a `DefinitionError` that lists all of
    them, those about a role with the position of its binding: a role without a name or with a
-   malformed one, two components under one name, bindings of one role that declare it differently,
-   options that are declared wrongly or twice, axes of one name with different choices, a required
-   role that the application does not have or whose arguments the role does not take.
+   malformed one, two components under one name or two names for one component, bindings of one
+   role that declare it differently or not at all, options that are declared wrongly or twice,
+   axes of one name with different choices (in the module, or between the module and the default
+   activation), a required role that the application does not have or whose arguments the role
+   does not take.
 2. It parses the command line and checks it as described above. The roles that `requiredRoles`
    lists are added after those of the command line; a role that the command line names too is
    launched once, with the arguments from there.
 3. It builds the activation: `defaultActivation`, with every choice of `-u` replacing the default
-   on its axis.
+   on its axis. The axes of the application are those that its definitions are tagged with and
+   those of the default activation.
 4. It plans the roles of the launch as the roots of one plan, under that activation. What several
    roles need exists once; what none of them needs is not planned and not constructed. A plan that
    cannot be made ends the launch with the `PlanningError` of the core, which lists every defect.
@@ -195,13 +201,23 @@ What happens when something fails:
 | A stop function throws or its promise is rejected (step 9) | stops the others all the same, releases | `the service :name failed to stop: ...`, for every such service |
 | A release fails (step 10) | runs the other releases all the same | the `ReleaseError` of the core, which lists the releases |
 | `initiate(cause)` with a cause | steps 9 and 10 | `shutdown initiated by the application: ...` |
+| The log cannot be written: the function that receives it, the clock, or the logger that the application binds throws | goes on as if nothing had happened | `the log of the launch could not be written: ...`, for the first such failure |
 
 Planning and provisioning errors are those of the core, as they are. Everything else in the table
 is a `LaunchError`. One launch has one error: `failures` lists everything that failed, in the
 order in which it happened, each as `{ phase, role, cause }`, and `cause` is the cause of the
-first. The phases are `interrupt`, `task`, `start`, `stop`, `release` and `shutdown`; `role` is the
-name of the role, or `undefined` where the failure is not that of a role. At the level `debug` the
-log has every failure with the stack of its cause, which the message of the error lacks.
+first. The phases are `interrupt`, `task`, `start`, `stop`, `release`, `shutdown` and `log`; `role`
+is the name of the role, or `undefined` where the failure is not that of a role. At the level
+`debug` the log has every failure with the stack of its cause, which the message of the error
+lacks.
+
+Two of the failures can happen at any moment of a launch. The cause that a component gives to
+`initiate` is a failure from the moment it is given, also when that is while a task runs, while
+the services are stopped or while the components are released; what the launch does next is as
+described under steps 8 to 10. And the log is best effort: what its sink throws never changes what
+the launcher does, so no service is left running and no failure of a role is lost because a line
+could not be written; the first such failure of a launch is reported at its end, the later ones
+are dropped.
 
 Services are stopped and components released whatever happened to the signal: stop functions and
 releases do not receive it. A signal that is aborted while the last task runs or after it, with no
@@ -218,9 +234,10 @@ service to start, changes nothing: the work was done.
 | `clock` | tells the time of a log record | the time of the system |
 | `exitImmediately` | stops the services as soon as all of them have started | the launch waits as in step 8 |
 
-`runMain(app)` is `run` for a program of Node: the command line is that of the process, SIGINT and
-SIGTERM abort the signal, and from the first of them on the process no longer listens, so a second
-signal ends it at once. What the roles print goes to the standard output and the log to the
+`runMain(app)` is `run` for a program of Node: the command line is that of the process, and SIGINT
+and SIGTERM abort the signal. A second signal ends the process at once, with the status 130 for
+SIGINT and 143 for SIGTERM; `runMain` exits itself and does not leave this to the default effect
+of the signal, which the first process of a container does not have. What the roles print goes to the standard output and the log to the
 standard error; colours are on when the standard output is a terminal, `NO_COLOR` is empty or
 absent and `TERM` is not `dumb`. The process stays alive while the launch runs, whatever its roles
 hold: a promise that waits does not keep a process of Node alive. When the launch is over and what
@@ -239,8 +256,8 @@ for the same key replaces the launcher's.
 | `RolesInfo` | the roles of the application (`available`, sorted by name) and those of this launch (`required`) |
 | `ActivationInfo` | the axes of the application with their choices |
 | `AppInfo` | the name and the version of the application |
-| `ShutdownInitiator` | ends the application from the inside: `initiate(cause?)`. Only the first call counts; a cause other than `undefined` makes the launch fail with it |
-| `Logger` | the logger that `-ll` and `-lf` configure, which the launcher itself logs with |
+| `ShutdownInitiator` | ends the application from the inside: `initiate(cause?)`. Only the first call counts; a cause other than `undefined` makes the launch fail with it, whenever it is given |
+| `Logger` | the logger that `-ll` and `-lf` configure, which the launcher itself logs with. It does not throw: what its sink throws is a failure of the launch |
 | `Output` | where roles print what they are asked for: `write(text)`, `line(text)`, and `colors` |
 | `ParserSchema` | the description of the command line that `:help` prints |
 
@@ -263,8 +280,8 @@ time=2026-12-06T12:00:00.000Z level=INFO msg="Task finished" task=seed
 ```
 
 In the text format a string is written as it is; numbers, booleans, `null` and `undefined` by
-their names; an error as its name and message; an array as its elements between brackets; anything
-else as JSON. A key or a value that is empty or has a space, a quote, an equals sign or a control
+their names; an error as its name and message, and an error of this library as its message alone,
+which says what it is; an array as its elements between brackets; anything else as JSON. A key or a value that is empty or has a space, a quote, an equals sign or a control
 character is quoted as a JSON string. In the JSON format a field that is named like one of the
 three parts of a record is written after them, and the line then has the name twice.
 
@@ -460,7 +477,7 @@ if (process.argv.length > 2) {
 It prints:
 
 ```text output=examples/roles.output.txt
-distage: [RunAllRoles, RunAllTasks, Api, Help, Seed] can be planned under every activation (13 cases examined)
+distage: [RunAllRoles, RunAllTasks, Api, Help, Seed] can be planned under every activation (14 cases examined)
 connect to the database
 order 1 for alice: 100, kept in the database
 order 2 for bob: 200, kept in the database
@@ -584,6 +601,9 @@ The behaviour is that of Gore's `docs/roles.md` except for what this table lists
 | The advice to try `:help` | under every problem with options | only where the application has that role | the advice should lead somewhere |
 | The list of roles in a message | `name, kind key, defined at file:line` | `name, kind key (at file:line:column)` | the form of a position in the messages of the core |
 | The logger | `*slog.Logger` | the interface `Logger` of this package, made by `createLogger` | there is no structured logger in the standard library |
+| A log that cannot be written | `slog` drops the write | the first failure is a failure of the launch, reported at its end; the launch goes on meanwhile | the log goes to a function of the caller, and what that throws must not go unnoticed |
+| A second signal | has its default effect | `runMain` exits with the status 130 or 143 | the first process of a container has no default effect |
+| One component under two role names, or with a definition that does not declare the role | not examined | a mistake | the name would launch a component that was declared as something else |
 | Where roles print | an `io.Writer` with `Colors` | `Output` with `write`, `line` and `colors`; `run` hands the text to a function | the language has no writer that is not one of a runtime |
 | A panic in a role | a `PanicError` with the stack | the thrown value is the cause as it is; the log has its stack at the level `debug` | exceptions are the errors of the language |
 | `:all-tasks` and `:all-roles` | start their roles without a word and whatever the context says | log each role, and start no further one after the signal was aborted | they run roles with the code that the launcher runs them with |
@@ -604,7 +624,10 @@ The behaviour is that of Gore's `docs/roles.md` except for what this table lists
   return keeps the launch from going on, and a service that does not stop keeps it from ending; in
   a program a second signal ends the process.
 - `run` does not keep a process of Node alive while it waits; `runMain` does.
-- `runMain` does not handle a standard output that was closed by its reader: Node reports the
-  failed write (`EPIPE`) as an uncaught error.
+- `runMain` does not handle a standard output or a standard error that was closed by its reader or
+  cannot be written to: Node reports the failed write (`EPIPE`, `ENOSPC`) as an uncaught error and
+  the process ends with the services not stopped.
+- With `-lf json` the message of a failed launch is still printed as plain text after the log, and
+  the JSON records have the failures only at the level `debug`.
 - The options of an application and of a role are `ParserDef` objects, which can still be changed
   after they were handed over. They are read anew by every launch and every check.

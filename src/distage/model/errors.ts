@@ -143,12 +143,32 @@ export interface ReleaseFailure {
   readonly cause: unknown;
 }
 
+/**
+ * `value instanceof type` for a value that was thrown. A value that refuses the question, such as
+ * a proxy that was revoked, is no instance: the question must not keep a release from running.
+ */
+export function thrownIs<T>(value: unknown, type: abstract new (...args: never) => T): value is T {
+  try {
+    return value instanceof type;
+  } catch {
+    return false;
+  }
+}
+
+/** What is said of a thrown value that refuses every question, such as a proxy that was revoked. */
+export const INDESCRIBABLE = 'a value that cannot be described';
+
 /** Says what a thrown value is. It never throws, whatever the value: it is used while errors are made. */
 export function describeCause(cause: unknown): string {
   try {
     return cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause);
   } catch {
-    return Object.prototype.toString.call(cause);
+    // an object without a usable conversion to a string, such as one without a prototype
+    try {
+      return Object.prototype.toString.call(cause);
+    } catch {
+      return INDESCRIBABLE;
+    }
   }
 }
 

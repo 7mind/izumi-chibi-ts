@@ -117,10 +117,12 @@ function sameDeclaration(role: RoleBinding, declaration: RoleDeclaration): boole
 }
 
 /**
- * Reads the roles of a module from its bindings. A role is identified by its name: bindings of
- * one key under one name are the alternatives of one role and must declare it alike; two keys
+ * Reads the roles of a module from its bindings. A role is a name and a component: bindings of
+ * one key under one name are the alternatives of one role and must declare it alike. Two keys
  * under one name are a mistake, as either both would be launched by the name or one of them
- * silently not at all.
+ * silently not at all. So are two names for one key, and a definition of the component of a role
+ * that does not declare the role: the name would launch, under some activation, a component that
+ * was declared as another role or as none.
  */
 export function declaredRoles(module: ModuleDef): DeclaredRoles {
   const byId = new Map<string, RoleBinding>();
@@ -138,7 +140,13 @@ export function declaredRoles(module: ModuleDef): DeclaredRoles {
     }
     const id = declaration.descriptor.id;
     const first = byId.get(id);
-    if (first === undefined) {
+    const sameComponent = [...byId.values()].find(role => role.id !== id && role.key.equals(binding.key));
+    if (sameComponent !== undefined) {
+      problems.push({
+        message: `the component ${binding.key} is declared as the role ${JSON.stringify(sameComponent.id)} at ${formatOrigin(sameComponent.origin)} and as the role ${JSON.stringify(id)} at ${formatOrigin(binding.origin)}; one component is one role, under one name`,
+        origin: undefined,
+      });
+    } else if (first === undefined) {
       const role = new RoleBinding(declaration.descriptor, declaration.kind, binding.key, binding.origin, declaration.bundled);
       byId.set(id, role);
       variants.push({ role, binding });
@@ -154,6 +162,15 @@ export function declaredRoles(module: ModuleDef): DeclaredRoles {
       });
     } else {
       variants.push({ role: first, binding });
+    }
+  }
+  for (const binding of module.bindings) {
+    const role = binding.kind === 'make' && binding.marker(roleMarker) === undefined ? [...byId.values()].find(candidate => candidate.key.equals(binding.key)) : undefined;
+    if (role !== undefined) {
+      problems.push({
+        message: `the role ${JSON.stringify(role.id)}: its component ${binding.key} has a definition at ${formatOrigin(binding.origin)} that does not declare the role; every definition of the component of a role declares it, with makeTask or makeService`,
+        origin: undefined,
+      });
     }
   }
   // the names are the keys of a map: no two are equal

@@ -66,7 +66,8 @@ describe(':all-tasks and :all-roles', () => {
   it('do not run the bundled roles, and do nothing in an application without roles of its own', async () => {
     const { output, log } = await launched(bundled().app(), [':all-tasks', ':all-roles']);
     expect(output).toBe('');
-    expect(log).toContain('msg="Planning finished" activation={} steps=5\n');
+    // the two roles, the two empty sets of the roles they would run, the logger and its guard
+    expect(log).toContain('msg="Planning finished" activation={} steps=6\n');
   });
 
   it('log the roles they run with the logger of the application', async () => {

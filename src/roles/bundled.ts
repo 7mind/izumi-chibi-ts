@@ -1,8 +1,8 @@
 import { type EntrypointArgs, makeDocs } from '../cli/index.js';
 import { DIKey, ModuleDef } from '../distage/index.js';
-import { ParserSchema } from './components.js';
-import { LaunchError } from './errors.js';
-import { Logger } from './logger.js';
+import { LaunchLog, ParserSchema } from './components.js';
+import { LaunchError, type LaunchFailure } from './errors.js';
+import type { Logger } from './logger.js';
 import { Output } from './output.js';
 import { type RoleDescriptor, type RoleService, type RoleTask, type StopService, declareRole } from './role.js';
 import { type Entrypoint, runTasks, startServices, stopServices } from './running.js';
@@ -88,10 +88,13 @@ class RunAllRoles implements RoleService {
     const { running, failure } = await startServices(entrypoints(this.services, args), signal, this.log);
     if (failure !== undefined) {
       // a service that does not start leaves none of the others running
-      throw new LaunchError([failure, ...(await stopServices(running, this.log))]);
+      const failures: LaunchFailure[] = [failure];
+      await stopServices(running, this.log, stopFailure => failures.push(stopFailure));
+      throw new LaunchError(failures);
     }
     return async () => {
-      const failures = await stopServices(running, this.log);
+      const failures: LaunchFailure[] = [];
+      await stopServices(running, this.log, stopFailure => failures.push(stopFailure));
       if (failures.length > 0) {
         throw new LaunchError(failures);
       }
@@ -101,8 +104,8 @@ class RunAllRoles implements RoleService {
 
 function bundle(): ModuleDef {
   const help = declareRole('bundledRoles', new ModuleDef(), Help, 'task', HELP_ROLE, true).from().type(Help, [ParserSchema, Output]);
-  const allTasks = declareRole('bundledRoles', help, RunAllTasks, 'task', ALL_TASKS_ROLE, true).from().type(RunAllTasks, [DIKey.set(TaskEntry), Logger]);
-  return declareRole('bundledRoles', allTasks, RunAllRoles, 'service', ALL_ROLES_ROLE, true).from().type(RunAllRoles, [DIKey.set(ServiceEntry), Logger]);
+  const allTasks = declareRole('bundledRoles', help, RunAllTasks, 'task', ALL_TASKS_ROLE, true).from().type(RunAllTasks, [DIKey.set(TaskEntry), LaunchLog]);
+  return declareRole('bundledRoles', allTasks, RunAllRoles, 'service', ALL_ROLES_ROLE, true).from().type(RunAllRoles, [DIKey.set(ServiceEntry), LaunchLog]);
 }
 
 /**

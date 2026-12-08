@@ -8,7 +8,7 @@
  */
 import { isPromiseLike } from '../model/async.js';
 import type { Binding } from '../model/binding.js';
-import { DistageError, ProvisioningError, type ProvisioningFailure, type ReleaseFailure, ReleaseError } from '../model/errors.js';
+import { DistageError, ProvisioningError, type ProvisioningFailure, type ReleaseFailure, ReleaseError, thrownIs } from '../model/errors.js';
 import type { DIKey, KeyMap } from '../model/key.js';
 import { type Acquired, PendingRelease } from '../model/lifecycle.js';
 import type { Provider } from '../model/provider.js';
@@ -111,7 +111,7 @@ function releaseAfter(execution: Execution, key: DIKey<unknown>, late: LateArriv
       acquired => {
         record(execution, late.step, late.call, key, acquired);
       },
-      (error: unknown) => (error instanceof PendingRelease ? error.failures : undefined),
+      (error: unknown) => (thrownIs(error, PendingRelease) ? error.failures : undefined),
     )
     .then(() => releaseAll(execution.state))
     .then(undefined, () => undefined);
@@ -124,7 +124,7 @@ function callSync(execution: Execution, step: number, call: number, key: DIKey<u
     acquired = provider.acquire(argumentsOf(execution, binding, provider, current));
   } catch (cause) {
     // a release that the failure started and that is asynchronous cannot be awaited here
-    throw cause instanceof PendingRelease ? new CallFailure(binding, cause.cause, undefined, true) : new CallFailure(binding, cause, undefined, false);
+    throw thrownIs(cause, PendingRelease) ? new CallFailure(binding, cause.cause, undefined, true) : new CallFailure(binding, cause, undefined, false);
   }
   if (isPromiseLike(acquired)) {
     const cause = new DistageError(`the provider of ${key} returned a promise: use produceAsync or runAsync; what was acquired so far is released when that promise settles`);
@@ -158,14 +158,14 @@ export function executeSync(plan: Plan, parent: Locator | undefined, preset: Key
     try {
       runStepSync(execution, index, step);
     } catch (thrown) {
-      const failure: ProvisioningFailure = thrown instanceof CallFailure
+      const failure: ProvisioningFailure = thrownIs(thrown, CallFailure)
         ? { key: step.key, binding: thrown.binding, cause: thrown.cause }
         : { key: step.key, binding: undefined, cause: thrown };
-      if (thrown instanceof CallFailure && thrown.late !== undefined) {
+      if (thrownIs(thrown, CallFailure) && thrown.late !== undefined) {
         releaseAfter(execution, step.key, thrown.late);
         throw new ProvisioningError([failure], []);
       }
-      const unawaited: ReleaseFailure[] = thrown instanceof CallFailure && thrown.unawaited
+      const unawaited: ReleaseFailure[] = thrownIs(thrown, CallFailure) && thrown.unawaited
         ? [{ key: step.key, cause: new DistageError(`the release of ${step.key} ${NOT_AWAITED}`) }]
         : [];
       throw new ProvisioningError([failure], [...unawaited, ...releaseAllSync(execution.state)]);
@@ -187,7 +187,7 @@ async function callAsync(execution: Execution, step: number, call: number, key: 
   try {
     acquired = await provider.acquire(argumentsOf(execution, binding, provider, current));
   } catch (cause) {
-    throw new CallFailure(binding, cause instanceof PendingRelease ? await cause.outcome() : cause, undefined, false);
+    throw new CallFailure(binding, thrownIs(cause, PendingRelease) ? await cause.outcome() : cause, undefined, false);
   }
   return { value: record(execution, step, call, key, acquired) };
 }
@@ -273,7 +273,7 @@ export function executeAsync(plan: Plan, parent: Locator | undefined, preset: Ke
         (thrown: unknown) => {
           running--;
           for (const one of Array.isArray(thrown) ? (thrown as unknown[]) : [thrown]) {
-            failures.push(one instanceof CallFailure
+            failures.push(thrownIs(one, CallFailure)
               ? { step: index, key: step.key, binding: one.binding, cause: one.cause }
               : { step: index, key: step.key, binding: undefined, cause: one });
           }
@@ -315,7 +315,7 @@ function closeSyncAfter(locator: Locator, error: unknown): void {
   try {
     locator.closeSync();
   } catch (releaseError) {
-    throw releaseError instanceof ReleaseError ? new ReleaseError(releaseError.failures, { cause: error }) : releaseError;
+    throw thrownIs(releaseError, ReleaseError) ? new ReleaseError(releaseError.failures, { cause: error }) : releaseError;
   }
 }
 
@@ -328,7 +328,7 @@ export async function useAsync<R>(locator: Locator, fn: () => R): Promise<Awaite
     try {
       await locator.close();
     } catch (releaseError) {
-      throw releaseError instanceof ReleaseError ? new ReleaseError(releaseError.failures, { cause: error }) : releaseError;
+      throw thrownIs(releaseError, ReleaseError) ? new ReleaseError(releaseError.failures, { cause: error }) : releaseError;
     }
     throw error;
   }

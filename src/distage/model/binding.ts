@@ -46,17 +46,22 @@ export class Binding {
     readonly origin: Origin | undefined,
     markers: ReadonlyMap<Marker<unknown>, unknown>,
   ) {
-    this.markers = new Map(markers);
+    this.#markers = new Map(markers);
     Object.freeze(tags);
     Object.freeze(this);
   }
 
-  /** The annotations of the binding; see {@link Marker}. */
-  readonly markers: ReadonlyMap<Marker<unknown>, unknown>;
+  // not a field that can be reached: a map cannot be frozen
+  readonly #markers: ReadonlyMap<Marker<unknown>, unknown>;
+
+  /** The annotations of the binding, as a copy; see {@link Marker}. */
+  get markers(): ReadonlyMap<Marker<unknown>, unknown> {
+    return new Map(this.#markers);
+  }
 
   /** The value of a marker, or undefined when the binding does not carry it. */
   marker<T>(marker: Marker<T>): T | undefined {
-    return this.markers.get(marker) as T | undefined;
+    return this.#markers.get(marker) as T | undefined;
   }
 
   /** What makes the component, for messages. */
@@ -69,7 +74,7 @@ export class Binding {
 
   toString(): string {
     const verb = this.kind === 'modify' ? 'modify' : this.kind === 'element' ? 'element of' : this.kind === 'set' ? 'set' : 'make';
-    const marked = this.markers.size === 0 ? '' : ` marked ${[...this.markers.keys()].join(', ')}`;
+    const marked = this.#markers.size === 0 ? '' : ` marked ${[...this.#markers.keys()].join(', ')}`;
     const tags = `${marked}${this.tags.length === 0 ? '' : ` tagged ${this.tags.join(', ')}`}`;
     const how = this.kind === 'set' ? '' : ` <- ${this.description}`;
     return `${verb} ${this.key}${tags}${how} (at ${formatOrigin(this.origin)})`;

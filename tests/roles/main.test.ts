@@ -160,9 +160,9 @@ describe('runMain', () => {
         aborted.addEventListener('abort', () => seen.push(aborted.reason));
         up.resolve();
       },
-      // from the first signal on the process does not listen: a second one has its default effect and ends it
+      // the process still listens while the launch shuts down: a second signal ends it
       stop: () => {
-        seen.push(host.listening(), host.receive('SIGINT'), host.receive('SIGTERM'));
+        seen.push(host.listening());
       },
     }, str('r'));
     host = new FakeProcess(['-ll', 'warn', ':s']);
@@ -179,7 +179,8 @@ describe('runMain', () => {
     expect(whileRunning).toEqual({ SIGINT: 1, SIGTERM: 1 });
     expect(reason).toBeInstanceOf(Error);
     expect(String(reason)).toBe(`AbortError: the process received ${signal}`);
-    expect(whileStopping).toEqual([NOT_LISTENING, false, false]);
+    expect(whileStopping).toEqual([{ SIGINT: 1, SIGTERM: 1 }]);
+    expect(host.listening()).toEqual(NOT_LISTENING);
     // a requested end is not a failure
     expect(host.stderr.text).toMatch(/^time=\S+ level=WARN msg="Termination requested"\n$/);
     expect(host.exits).toEqual([0]);

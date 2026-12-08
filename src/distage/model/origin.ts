@@ -30,7 +30,7 @@ export function parseFrame(frame: string): Origin | undefined {
   const open = text.indexOf(' (');
   const location = text.endsWith(')') && open >= 0 ? text.slice(open + 2, -1) : text.replace(/^async /, '');
   const match = POSITION.exec(location);
-  return match === null ? undefined : { file: match[1] as string, line: Number(match[2]), column: Number(match[3]) };
+  return match === null ? undefined : Object.freeze({ file: match[1] as string, line: Number(match[2]), column: Number(match[3]) });
 }
 
 /**

@@ -7,17 +7,24 @@ const PARAGRAPH_BREAK = '\n\n';
 const LIST_INDENT = '  ';
 const CONTINUATION_INDENT = '     ';
 
-/** Describes a value that was thrown, or that a promise was rejected with. It never throws itself. */
+/** What is said of a thrown value that refuses every question, such as a proxy that was revoked. */
+const INDESCRIBABLE = 'a value that cannot be described';
+
+/**
+ * Describes a value that was thrown, or that a promise was rejected with. It never throws itself,
+ * whatever the value: it is used while the failures of a launch are collected.
+ */
 export function describeCause(cause: unknown): string {
-  // the message of an error of this library is a sentence of its own; the name of its class adds nothing
-  if (cause instanceof DistageError) {
-    return cause.message;
-  }
   try {
-    return String(cause);
+    // the message of an error of this library is a sentence of its own; the name of its class adds nothing
+    return cause instanceof DistageError ? cause.message : String(cause);
   } catch {
     // an object without a usable conversion to a string, such as one without a prototype
-    return Object.prototype.toString.call(cause);
+    try {
+      return Object.prototype.toString.call(cause);
+    } catch {
+      return INDESCRIBABLE;
+    }
   }
 }
 
@@ -31,7 +38,7 @@ function numbered(entries: readonly string[]): string {
  * every reason, not the first one only, followed by what helps to correct the command line.
  */
 export class CommandLineError extends DistageError {
-  /** Every reason for which the command line is refused, in the order in which the launcher looks: the application's part, the roles, the choices of `-u`. */
+  /** Every reason for which the command line is refused, in the order in which the launcher looks: roles that are named twice, the arguments before the first role, the log, the choices of `-u`, the roles that are named, the arguments of each role. */
   readonly problems: readonly string[];
   /** What helps to correct the command line: the roles of the application, the format of a command line. */
   readonly hints: readonly string[];
@@ -60,7 +67,9 @@ export type LaunchPhase =
   /** the releases of the components */
   | 'release'
   /** a component asked for the end of the application and gave a cause */
-  | 'shutdown';
+  | 'shutdown'
+  /** the log of the launch could not be written */
+  | 'log';
 
 /** One thing that failed in a launch. */
 export type LaunchFailure =
@@ -74,8 +83,10 @@ export type LaunchFailure =
   /**
    * `release`: closing the locator failed; `cause` is the `ReleaseError` of the core, which lists
    * the releases. `shutdown`: `cause` is what a component gave to `ShutdownInitiator.initiate`.
+   * `log`: `cause` is what the function that receives the log, the clock or the logger of the
+   * application threw; only the first such failure of a launch is listed.
    */
-  | { readonly phase: 'release' | 'shutdown'; readonly role: undefined; readonly cause: unknown };
+  | { readonly phase: 'release' | 'shutdown' | 'log'; readonly role: undefined; readonly cause: unknown };
 
 function describeFailure(failure: LaunchFailure): string {
   const cause = describeCause(failure.cause);
@@ -93,15 +104,18 @@ function describeFailure(failure: LaunchFailure): string {
       return cause;
     case 'shutdown':
       return `shutdown initiated by the application: ${cause}`;
+    case 'log':
+      return `the log of the launch could not be written: ${cause}`;
   }
 }
 
 /**
  * What failed in a launch after its command line was accepted and its components were
- * constructed: a task, the start or the stop of a service, a release, or a request to end that
- * came too early or with a cause. Everything that was started before the failure has been stopped
- * and released when this error is thrown. One launch has one error; `failures` lists everything
- * that failed, in the order in which it happened, and `cause` is the cause of the first failure.
+ * constructed: a task, the start or the stop of a service, a release, a request to end that came
+ * too early or with a cause, or the log. Everything that was started before the failure has been
+ * stopped and released when this error is thrown. One launch has one error; `failures` lists
+ * everything that failed, in the order in which it happened, and `cause` is the cause of the first
+ * failure.
  *
  * Planning and provisioning errors are not wrapped: they are the `PlanningError` and the
  * `ProvisioningError` of the core.

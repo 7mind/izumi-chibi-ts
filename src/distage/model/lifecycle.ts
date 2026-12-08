@@ -1,5 +1,5 @@
 import { isPromiseLike, mapMaybeAsync } from './async.js';
-import { DistageError, describeCause } from './errors.js';
+import { DistageError, describeCause, thrownIs } from './errors.js';
 
 /** What a provider hands over: a value and, when it holds something, the way to give it back. */
 export interface Acquired<out T> {
@@ -21,7 +21,7 @@ function withReleaseFailures(error: unknown, failures: readonly unknown[]): unkn
     return error;
   }
   // a failure that already carries failed releases gets the further ones beside them, not around them
-  return error instanceof FailureWithReleases
+  return thrownIs(error, FailureWithReleases)
     ? new FailureWithReleases(error.errors[0], [...error.errors.slice(1), ...failures])
     : new FailureWithReleases(error, failures);
 }
@@ -67,7 +67,7 @@ export function releaseAndRethrow(release: (() => unknown) | undefined, error: u
   if (release === undefined) {
     throw error;
   }
-  if (error instanceof PendingRelease) {
+  if (thrownIs(error, PendingRelease)) {
     // an inner release is still running: this one waits for it
     throw error.andThen(release);
   }
@@ -130,7 +130,7 @@ export class Lifecycle<out T> {
       }
       return result;
     } catch (error) {
-      throw error instanceof PendingRelease ? await error.outcome() : error;
+      throw thrownIs(error, PendingRelease) ? await error.outcome() : error;
     }
   }
 

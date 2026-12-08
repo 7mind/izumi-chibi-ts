@@ -3,7 +3,7 @@
  * that showed it. Every test failed before its correction.
  */
 import { describe, expect, it } from 'vitest';
-import { Activation, Axis, DIKey, DefinitionError, DistageError, Functoid, Injector, Lifecycle, ModuleDef, PendingRelease, PlanningError, ProvisioningError, Reflected, ReleaseError } from '../../src/distage/index.js';
+import { Activation, Axis, DIKey, DefinitionError, DistageError, Functoid, Injector, Lifecycle, Marker, ModuleDef, PendingRelease, PlanningError, ProvisioningError, Reflected, ReleaseError } from '../../src/distage/index.js';
 import { parseFrame } from '../../src/distage/model/origin.js';
 import { definitions } from '../fixtures/(group)/definitions.js';
 import { deferred, flush, rejection, thrown } from '../support/async.js';
@@ -260,7 +260,11 @@ describe('values that are immutable', () => {
     const [first, second] = module.bindings;
     expect(Object.isFrozen(first!.provider)).toBe(true);
     expect(Object.isFrozen(second!.provider!.dependencies)).toBe(true);
-    expect(first!.markers).not.toBe(second!.markers);
+    // what a binding gives of its markers and of its position cannot be used to change it
+    const marker = new Marker<number>('n');
+    (first!.markers as Map<Marker<unknown>, unknown>).set(marker, 1);
+    expect([first!.marker(marker), first!.markers.size, second!.markers.size]).toEqual([undefined, 0, 0]);
+    expect(Object.isFrozen(first!.origin)).toBe(true);
   });
 });
 
@@ -441,5 +445,52 @@ describe('a failure whose cleanup fails more than once', () => {
     expect(error).toBeInstanceOf(PendingRelease);
     expect((error as PendingRelease).cause).toBe(boom);
     expect(await (error as PendingRelease).outcome()).toBe(boom);
+  });
+});
+
+describe('a thrown value that refuses to be inspected', () => {
+  // `instanceof` on a revoked proxy throws: the question "is this one of our errors?" was asked before the release ran
+  const hostile = (): unknown => {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    return proxy;
+  };
+  const A = DIKey.token<string>('A');
+  const B = DIKey.token<string>('B');
+
+  it('does not keep a lifecycle from releasing what it acquired', async () => {
+    const log: string[] = [];
+    const thrownValue = hostile();
+    const module = new ModuleDef().make(B).from().lifecycle([], () => Lifecycle.make(() => 'a', () => { log.push('released a'); }).map((): string => { throw thrownValue; }));
+    const sync = thrown(() => injector.produce(module, [B])) as ProvisioningError;
+    const async_ = await rejection(() => injector.produceAsync(module, [B])) as ProvisioningError;
+    expect(log).toEqual(['released a', 'released a']);
+    for (const error of [sync, async_]) {
+      expect(error).toBeInstanceOf(ProvisioningError);
+      expect(error.message).toMatch(/- B <- make B <- lifecycle \(at .*\): a value that cannot be described$/);
+      expect(error.cause).toBe(thrownValue);
+    }
+    // not through a helper that returns it from an asynchronous function: resolving a promise with such a value asks it for `then`
+    let caught: unknown;
+    try {
+      await Lifecycle.make(() => 'a', () => { log.push('released by use'); }).use(() => { throw thrownValue; });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught === thrownValue).toBe(true);
+    expect(log).toEqual(['released a', 'released a', 'released by use']);
+  });
+
+  it('is reported as the failure of the provider that threw it, with what was acquired released', async () => {
+    const log: string[] = [];
+    const thrownValue = hostile();
+    const resource = new ModuleDef().make(A).from().resource([], () => 'a', () => { log.push('released a'); });
+    const sync = thrown(() => injector.produce(resource.make(B).from().func([A], (): string => { throw thrownValue; }), [B])) as ProvisioningError;
+    const async_ = await rejection(() => injector.produceAsync(resource.make(B).from().func([A], async (): Promise<string> => { throw thrownValue; }), [B])) as ProvisioningError;
+    expect(log).toEqual(['released a', 'released a']);
+    for (const error of [sync, async_]) {
+      expect(error.failures.map(failure => [String(failure.key), failure.binding === undefined, failure.cause === thrownValue])).toEqual([['B', false, true]]);
+      expect(error.message).toMatch(/- B <- make B <- function\(A\) \(at .*\): a value that cannot be described$/);
+    }
   });
 });

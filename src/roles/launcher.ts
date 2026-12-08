@@ -4,13 +4,13 @@ import { unsetAxes } from './activation.js';
 import { ServiceEntry, TaskEntry } from './bundled.js';
 import { parseExclusions, selectRoles } from './check.js';
 import { type AcceptedCommandLine, type LaunchedRole, acceptCommandLine } from './commandline.js';
-import { ParserSchema, RoleAppArgs } from './components.js';
+import { LaunchLog, ParserSchema, RoleAppArgs } from './components.js';
 import { type Declared, readDeclared } from './declared.js';
-import { type RoleAppDefinition, definitionProblems } from './definition.js';
+import { type RoleAppDefinition, definitionProblems, frozenRoleArgs } from './definition.js';
 import { LaunchError, type LaunchFailure, describeCause } from './errors.js';
 import { helpSchema } from './help.js';
 import { ActivationInfo, AppInfo, type RoleBinding, type RoleVariant, RolesInfo, formatAxes } from './info.js';
-import { Logger, createLogger, lineWriter } from './logger.js';
+import { Logger, createLogger, guardedLogger, lineWriter } from './logger.js';
 import { Output, outputTo } from './output.js';
 import type { RoleKind } from './role.js';
 import { type Entrypoint, runTasks, startServices, stopServices } from './running.js';
@@ -57,10 +57,30 @@ interface Provided {
   readonly shutdown: ShutdownInitiator;
 }
 
+/** What failed in one launch, in the order in which it happened. The list belongs to that launch and to nothing else. */
+interface Journal {
+  /** Adds a failure. The function does not use `this`: it can be passed on as a callback. */
+  readonly record: (failure: LaunchFailure) => void;
+  failures(): readonly LaunchFailure[];
+}
+
+function newJournal(): Journal {
+  const list: LaunchFailure[] = [];
+  return {
+    record: failure => {
+      list.push(failure);
+    },
+    failures: () => [...list],
+  };
+}
+
 /** What is decided about a launch before anything is constructed. */
 interface Launch {
   readonly roles: readonly LaunchedRole[];
   readonly available: readonly RoleBinding[];
+  /** What fails in the launch is recorded here when it happens, by whoever notices it. */
+  readonly journal: Journal;
+  /** The logger of the launch; what its sink throws is a failure in the journal and changes nothing else. */
   readonly logger: Logger;
   readonly activation: Activation;
   /** The axes of the application that the activation leaves open. */
@@ -94,7 +114,7 @@ export class RoleApp {
     }
     this.definition = Object.freeze({
       ...definition,
-      ...(definition.requiredRoles === undefined ? {} : { requiredRoles: Object.freeze([...definition.requiredRoles]) }),
+      ...(definition.requiredRoles === undefined ? {} : { requiredRoles: Object.freeze(definition.requiredRoles.map(frozenRoleArgs)) }),
     });
     Object.freeze(this);
   }
@@ -122,7 +142,7 @@ export class RoleApp {
    * sets of all tasks and of all services of the application are for `:all-tasks` and
    * `:all-roles`: an element exists under the tags of the binding it stands for.
    */
-  private launchModule(declared: Declared, provided: Provided): ModuleDef {
+  private launchModule(declared: Declared, provided: Provided, logFailed: (cause: unknown) => void): ModuleDef {
     const launcher = new ModuleDef()
       .make(RoleAppArgs).from().value(provided.args)
       .make(RolesInfo).from().value(provided.info)
@@ -130,6 +150,8 @@ export class RoleApp {
       .make(AppInfo).from().value(new AppInfo(this.name, this.version))
       .make(ShutdownInitiator).from().value(provided.shutdown)
       .make(Logger).from().value(provided.logger)
+      // the application may bind a logger of its own: the roles of the launcher log through this guard of it
+      .make(LaunchLog).from().func([Logger], logger => guardedLogger(logger, logFailed))
       .make(Output).from().value(provided.output)
       .make(ParserSchema).from().value(helpSchema(this.name, this.version, declared))
       .many(TaskEntry).declare()
@@ -143,16 +165,25 @@ export class RoleApp {
     const declared = readDeclared(this.definition);
     const accepted: AcceptedCommandLine = acceptCommandLine(commandLine, declared, this.definition.requiredRoles ?? []);
     const activation = (this.definition.defaultActivation ?? Activation.empty).with(...accepted.choices);
-    const logger = createLogger({ level: accepted.logLevel, clock: settings.clock, write: lineWriter(accepted.logFormat, settings.log) });
-    const shutdown = newShutdown();
-    const module = this.launchModule(declared, {
-      args: accepted.args,
-      info: new RolesInfo(declared.roles.available, accepted.roles.map(({ role }) => role)),
-      logger,
-      output: outputTo(settings.output, settings.colors),
-      shutdown: shutdown.initiator,
-    });
-    return { roles: accepted.roles, available: declared.roles.available, logger, activation, unset: unsetAxes(declared.axes, activation), module, shutdown };
+    const journal = newJournal();
+    const logFailed = (cause: unknown): void => journal.record({ phase: 'log', role: undefined, cause });
+    // The log is best effort: what the function that receives it, or the clock, throws is a failure
+    // of the launch, and changes nothing else of what the launch does.
+    const logger = guardedLogger(createLogger({ level: accepted.logLevel, clock: settings.clock, write: lineWriter(accepted.logFormat, settings.log) }), logFailed);
+    // a cause is a failure from the moment it is given, whatever the launch does at that moment
+    const shutdown = newShutdown(cause => journal.record({ phase: 'shutdown', role: undefined, cause }));
+    const module = this.launchModule(
+      declared,
+      {
+        args: accepted.args,
+        info: new RolesInfo(declared.roles.available, accepted.roles.map(({ role }) => role)),
+        logger,
+        output: outputTo(settings.output, settings.colors),
+        shutdown: shutdown.initiator,
+      },
+      logFailed,
+    );
+    return { roles: accepted.roles, available: declared.roles.available, journal, logger, activation, unset: unsetAxes(declared.axes, activation), module, shutdown };
   }
 
   /**
@@ -172,14 +203,15 @@ export class RoleApp {
    * - the `PlanningError` of the core when the roles cannot be planned: nothing was constructed;
    * - the `ProvisioningError` of the core when a component cannot be made: what was acquired has
    *   been released;
-   * - a {@link LaunchError} that lists everything else that failed: a task, the start or the stop
-   *   of a service, a release, a request to end that came before the tasks were done or with a
-   *   cause. What was started before the failure has been stopped and released.
+   * - a {@link LaunchError} that lists everything else that failed, in the order in which it
+   *   happened: a task, the start or the stop of a service, a release, a request to end that came
+   *   before the tasks were done or with a cause, a log that could not be written. What was
+   *   started before the failure has been stopped and released.
    */
   async run(commandLine: readonly string[], options?: RunOptions): Promise<void> {
     const settings = runSettings(commandLine, options);
     const launch = this.prepare(commandLine, settings);
-    const { logger: log, activation } = launch;
+    const { logger: log, activation, journal } = launch;
     log.info('Application is about to start', { name: this.name, version: this.version });
     log.info('Roles', { launching: launch.roles.map(({ role }) => role.id), available: launch.available.map(role => role.id) });
     if (launch.unset.length > 0) {
@@ -193,64 +225,69 @@ export class RoleApp {
       log.debug('Plan', { plan: plan.toString() });
     }
     if (settings.signal.aborted) {
-      throw new LaunchError([{ phase: 'interrupt', role: undefined, cause: settings.signal.reason }]);
-    }
-    const locator = await injector.produceAsync(plan);
-
-    const failures: LaunchFailure[] = [];
-    try {
-      failures.push(...(await this.work(launch, locator, settings)));
-    } finally {
-      // whatever happened, also a defect of the launcher itself: what was acquired is released
+      journal.record({ phase: 'interrupt', role: undefined, cause: settings.signal.reason });
+    } else {
+      const locator = await injector.produceAsync(plan);
       try {
-        await locator.close();
-      } catch (cause) {
-        failures.push({ phase: 'release', role: undefined, cause });
+        await this.work(launch, locator, settings);
+      } finally {
+        // whatever happened, also a defect of the launcher itself: what was acquired is released
+        try {
+          await locator.close();
+        } catch (cause) {
+          journal.record({ phase: 'release', role: undefined, cause });
+        }
       }
-      for (const failure of failures) {
-        log.debug('Failure', failureFields(failure));
-      }
-      log.info('Application finished');
     }
+    for (const failure of journal.failures()) {
+      log.debug('Failure', failureFields(failure));
+    }
+    log.info('Application finished');
+    // read last: a cause may have been given while the components were released, and the lines above may have failed to be written
+    const failures = journal.failures();
     if (failures.length > 0) {
       throw new LaunchError(failures);
     }
   }
 
-  /** Runs the tasks, runs the services until the launch is asked to end and stops them. Returns what failed. */
-  private async work(launch: Launch, locator: Locator, settings: RunSettings): Promise<LaunchFailure[]> {
-    const { logger: log, shutdown } = launch;
+  /** Runs the tasks, runs the services until the launch is asked to end and stops them. What fails is recorded in the journal of the launch. */
+  private async work(launch: Launch, locator: Locator, settings: RunSettings): Promise<void> {
+    const { logger: log, shutdown, journal } = launch;
     const { signal } = settings;
     const entrypoints = (kind: RoleKind): Entrypoint[] =>
       launch.roles.filter(({ role }) => role.kind === kind).map(({ role, args }) => ({ id: role.id, component: locator.get(role.key), args }));
     const tasks = entrypoints('task');
     const services = entrypoints('service');
-    /** The cause that a component gave for ending the application, as a failure of the launch. */
-    const givenCause = (): LaunchFailure[] => (shutdown.cause() === undefined ? [] : [{ phase: 'shutdown', role: undefined, cause: shutdown.cause() }]);
 
     log.info('Going to run tasks', { tasks: tasks.length });
     const unfinished = await runTasks(tasks, signal, log);
     if (unfinished !== undefined) {
-      return [unfinished];
+      journal.record(unfinished);
+      return;
     }
     if (services.length === 0) {
       log.info('No services to run, exiting...');
-      return givenCause();
+      return;
     }
 
     log.info('Going to run services', { services: services.length });
     const { running, failure } = await startServices(services, signal, log);
-    if (failure === undefined && !settings.exitImmediately) {
-      log.info('Waiting for termination...');
-      if ((await requestToEnd(signal, shutdown)) === 'signal') {
-        log.warn('Termination requested');
-      } else {
-        log.info('Shutdown initiated by the application');
+    try {
+      if (failure !== undefined) {
+        journal.record(failure);
+      } else if (!settings.exitImmediately) {
+        log.info('Waiting for termination...');
+        if ((await requestToEnd(signal, shutdown)) === 'signal') {
+          log.warn('Termination requested');
+        } else {
+          log.info('Shutdown initiated by the application');
+        }
       }
+      log.info('Going to shut down...');
+    } finally {
+      // whatever happened since they started: the services that run are stopped
+      await stopServices(running, log, journal.record);
     }
-    log.info('Going to shut down...');
-    const failed = [...(failure === undefined ? [] : [failure]), ...givenCause()];
-    return [...failed, ...(await stopServices(running, log))];
   }
 
   /**
@@ -288,13 +325,17 @@ export class RoleApp {
       refuse(problems);
     }
     // what a launch would provide, with nothing in it
-    const module = this.launchModule(declared, {
-      args: { globalParameters: EMPTY_ARGS, roles: [] },
-      info: new RolesInfo(declared.roles.available, selected.roles),
-      logger: createLogger({ level: 'critical', clock: NO_CLOCK, write: DISCARD }),
-      output: outputTo(DISCARD, false),
-      shutdown: newShutdown().initiator,
-    });
+    const module = this.launchModule(
+      declared,
+      {
+        args: { globalParameters: EMPTY_ARGS, roles: [] },
+        info: new RolesInfo(declared.roles.available, selected.roles),
+        logger: createLogger({ level: 'critical', clock: NO_CLOCK, write: DISCARD }),
+        output: outputTo(DISCARD, false),
+        shutdown: newShutdown(DISCARD).initiator,
+      },
+      DISCARD,
+    );
     return new Injector().verify(module, selected.roles.map(role => role.key), { ...verify, exclude: excluded.combinations });
   }
 }
@@ -313,9 +354,18 @@ function withEntryOf(module: ModuleDef, { role, binding }: RoleVariant): ModuleD
     .func([role.key], component => ({ id, component }));
 }
 
+/** The stack of a thrown value, when it has one. A value that refuses to be inspected, such as a revoked proxy, has none. */
+function stackOf(cause: unknown): string | undefined {
+  try {
+    return cause instanceof Error ? cause.stack : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** What the log says about a failure at the level debug: the stack of its cause, which the message of the error lacks. */
 function failureFields(failure: LaunchFailure): Record<string, unknown> {
-  const stack = failure.cause instanceof Error ? failure.cause.stack : undefined;
+  const stack = stackOf(failure.cause);
   return {
     phase: failure.phase,
     ...(failure.role === undefined ? {} : { role: failure.role }),

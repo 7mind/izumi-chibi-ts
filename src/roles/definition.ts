@@ -1,4 +1,4 @@
-import { ParserDef, type RoleArgs } from '../cli/index.js';
+import { type EntrypointArgs, ParserDef, type RoleArgs } from '../cli/index.js';
 import { Activation, ModuleDef } from '../distage/index.js';
 
 /** What an application says about itself to the launcher. */
@@ -26,12 +26,45 @@ export interface RoleAppDefinition {
   readonly options?: ParserDef;
 }
 
+function isNamed(value: unknown, withValue: boolean): boolean {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const { name, value: text } = value as { readonly name?: unknown; readonly value?: unknown };
+  return typeof name === 'string' && (!withValue || typeof text === 'string');
+}
+
+function isEntrypointArgs(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const { raw, flags, values, freeArgs } = value as { readonly [K in keyof EntrypointArgs]?: unknown };
+  const texts = (list: unknown): boolean => Array.isArray(list) && list.every(text => typeof text === 'string');
+  return texts(raw) && texts(freeArgs) && Array.isArray(flags) && flags.every(flag => isNamed(flag, false)) && Array.isArray(values) && values.every(given => isNamed(given, true));
+}
+
 function isRoleArgs(value: unknown): boolean {
   if (typeof value !== 'object' || value === null) {
     return false;
   }
   const { role, roleParameters } = value as { readonly role?: unknown; readonly roleParameters?: unknown };
-  return typeof role === 'string' && typeof roleParameters === 'object' && roleParameters !== null;
+  return typeof role === 'string' && isEntrypointArgs(roleParameters);
+}
+
+/**
+ * A copy of the arguments of a role that nothing can change: neither whoever gave the original,
+ * nor a role that receives the copy in launch after launch.
+ */
+export function frozenRoleArgs({ role, roleParameters }: RoleArgs): RoleArgs {
+  return Object.freeze({
+    role,
+    roleParameters: Object.freeze({
+      raw: Object.freeze([...roleParameters.raw]),
+      flags: Object.freeze(roleParameters.flags.map(({ name }) => Object.freeze({ name }))),
+      values: Object.freeze(roleParameters.values.map(({ name, value }) => Object.freeze({ name, value }))),
+      freeArgs: Object.freeze([...roleParameters.freeArgs]),
+    }),
+  });
 }
 
 /**
@@ -57,7 +90,7 @@ export function definitionProblems(definition: RoleAppDefinition): string[] {
     problems.push('`options` is not a ParserDef');
   }
   if (requiredRoles !== undefined && !(Array.isArray(requiredRoles) && requiredRoles.every(isRoleArgs))) {
-    problems.push('`requiredRoles` is not a list of roles with their arguments, such as { role: "api", roleParameters: EMPTY_ARGS }');
+    problems.push('`requiredRoles` is not a list of roles with their arguments, such as { role: "api", roleParameters: EMPTY_ARGS }: the arguments have the lists raw, flags, values and freeArgs');
   }
   return problems;
 }
