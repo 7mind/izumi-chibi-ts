@@ -289,19 +289,19 @@ describe('weak references in sets', () => {
   it('are members only where something else needs their key', () => {
     const m = model('Elems', 'Elems', def('strong', 'Strong', ''), def('weak', 'Weak', ''), ref('r', 'Elems', '', 'Strong'), weak('w', 'Elems', '', 'Weak'));
     const solved = solveModel(m, act(''));
-    expect(render(m, solved)).toBe('Elems=[r] Strong=strong');
+    expect(render(m, solved)).toBe('Elems=[ref:Strong] Strong=strong');
     expect(solved.solution.status[solved.translation.keyIndex.get('Weak')!]).toBe('unreached');
   });
 
   // the manual: "If we change Strong to depend on the Weak, then Weak will be retained"
   it('are members when another component needs their key', () => {
     const m = model('Elems', 'Elems', def('strong', 'Strong', '', 'Weak'), def('weak', 'Weak', ''), ref('r', 'Elems', '', 'Strong'), weak('w', 'Elems', '', 'Weak'));
-    expect(render(m, solveModel(m, act('')))).toBe('Elems=[r+w] Strong=strong Weak=weak');
+    expect(render(m, solveModel(m, act('')))).toBe('Elems=[ref:Strong+weak:Weak] Strong=strong Weak=weak');
   });
 
   it('are members when their key is a root', () => {
     const m = model('Elems Weak', 'Elems', def('weak', 'Weak', ''), weak('w', 'Elems', '', 'Weak'));
-    expect(render(m, solveModel(m, act('')))).toBe('Elems=[w] Weak=weak');
+    expect(render(m, solveModel(m, act('')))).toBe('Elems=[weak:Weak] Weak=weak');
   });
 
   it('keep the order of declaration among the members', () => {
@@ -319,7 +319,7 @@ describe('weak references in sets', () => {
 
   it('follow their own tags, and fail planning when their axis has no choice', () => {
     const m = model('Elems K', 'Elems', def('k', 'K', ''), weak('w', 'Elems', 'repo:prod', 'K'));
-    expect(render(m, solveModel(m, act('repo:prod')))).toBe('Elems=[w] K=k');
+    expect(render(m, solveModel(m, act('repo:prod')))).toBe('Elems=[weak:K] K=k');
     expect(render(m, solveModel(m, act('repo:dummy')))).toBe('Elems=[] K=k');
     const { solution } = solveModel(m, act(''));
     expect(solution.issues).toHaveLength(1);
@@ -460,7 +460,7 @@ describe('properties on random models', () => {
     const random = new Random(1);
     let plans = 0;
     for (let i = 0; i < 3000; i++) {
-      const m = generateModel(random, `m${i}`, { sets: true, mutators: true, maxKeys: 10, maxAxes: 4 });
+      const m = generateModel(random, `m${i}`, { sets: true, mutators: true, references: true, maxKeys: 10, maxAxes: 4 });
       const translation = translate(m);
       for (const activation of activationsOf(m, false)) {
         const sa = solverActivation(translation, activation);
@@ -491,14 +491,15 @@ describe('properties on random models', () => {
 
   // A plan that succeeds under a partial activation survives every completion of it: no key gets
   // another binding and nothing new is reached. The only possible change is that a definition
-  // which was the sole candidate while one of its axes was unset disappears.
+  // which was the sole candidate while one of its axes was unset disappears, and with it the weak
+  // references to its key.
   it('keeps a successful plan under every completion of its activation', () => {
     const random = new Random(99);
     let checked = 0;
     let identical = 0;
     let shrunk = 0;
     for (let i = 0; i < 4000; i++) {
-      const m = generateModel(random, `m${i}`, { sets: true, mutators: true, maxKeys: 6, maxAxes: 3 });
+      const m = generateModel(random, `m${i}`, { sets: true, mutators: true, references: true, maxKeys: 6, maxAxes: 3 });
       const translation = translate(m);
       const complete = activationsOf(m, false);
       for (const partial of activationsOf(m, true)) {
@@ -527,8 +528,13 @@ describe('properties on random models', () => {
             if (status !== 'bound') {
               return;
             }
+            // a weak reference stays a member exactly where its key is still bound
+            const members = base.members[key]!.filter(element => {
+              const target = translation.problem.bindings[element]!.weak;
+              return target === NONE || got.status[target] === 'bound';
+            });
             const same = base.status[key] === 'bound' && got.def[key] === base.def[key] &&
-              got.mutators[key]!.join() === base.mutators[key]!.join() && got.members[key]!.join() === base.members[key]!.join();
+              got.mutators[key]!.join() === base.mutators[key]!.join() && got.members[key]!.join() === members.join();
             if (!same) {
               expect.unreachable(`key ${translation.keys[key]} is resolved differently; ${where}`);
             }

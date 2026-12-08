@@ -1,5 +1,5 @@
 {
-  description = "distage - Dependency Injection TypeScript (distage replica)";
+  description = "distage for TypeScript";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -13,9 +13,9 @@
       in
       {
         devShells.default = pkgs.mkShell {
+          # the compiler and the test runner are development dependencies: `npm ci` installs them
           buildInputs = with pkgs; [
             nodejs_24
-            nodePackages.typescript
             nodePackages.typescript-language-server
           ];
 
@@ -24,10 +24,15 @@
             echo "Node: $(node --version)"
             echo "npm: $(npm --version)"
             echo ""
-            echo "Run 'npm install' to install dependencies"
-            echo "Run 'npm test' to run tests"
-            echo "Run 'npm run build' to build the project"
+            echo "Run 'npm ci' to install dependencies"
+            echo "Run 'npm run check' to type-check, test and build"
           '';
+        };
+
+        # scala-cli runs the upstream implementation when a conformance corpus is recorded:
+        #   nix develop .#record -c npm run record
+        devShells.record = pkgs.mkShell {
+          buildInputs = with pkgs; [ nodejs_24 scala-cli ];
         };
       }
     );

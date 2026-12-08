@@ -28,6 +28,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "check": "npm run lint && npm test && npm run build",
+    "tools": "tsc -p tsconfig.tools.json",
+    "record": "npm run tools && node build/tools/tools/record-corpus.js",
     "prepublishOnly": "npm run check"
   },
   "repository": {

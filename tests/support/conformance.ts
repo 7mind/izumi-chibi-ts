@@ -121,8 +121,8 @@ export function activationsOf(model: Model, partial: boolean): NamedActivation[]
   return acts;
 }
 
-/** Renders the model in the line protocol. */
-export function protocolOf(model: Model): string {
+/** Renders the model in the line protocol, with a request to plan it under each of the activations. */
+export function protocolOf(model: Model, activations: readonly NamedActivation[] = []): string {
   const tagsString = (tags: readonly NamedPoint[]): string =>
     tags.length === 0 ? '-' : tags.map(pointString).sort().join(',');
   const listString = (xs: readonly string[]): string => (xs.length === 0 ? '-' : xs.join(','));
@@ -150,7 +150,11 @@ export function protocolOf(model: Model): string {
         break;
     }
   }
-  lines.push(`ROOTS ${listString(model.roots)}`, 'END');
+  lines.push(`ROOTS ${listString(model.roots)}`);
+  activations.forEach((activation, i) => {
+    lines.push(`ACT a${i} ${activationString(activation)}`);
+  });
+  lines.push('END');
   return lines.join('\n');
 }
 
@@ -274,7 +278,11 @@ export function upstreamView(model: Model, translation: Translation, solution: S
     } else if (solution.status[k] !== 'bound') {
       continue;
     } else if (translation.problem.isSet[k] === true) {
-      const ids = solution.members[k]!.map(e => model.binds[e]!.id).sort();
+      // an element with a provider is known by its id, a reference by what it refers to
+      const ids = solution.members[k]!.map(e => {
+        const bind = model.binds[e]!;
+        return bind.weak !== undefined ? `weak:${bind.weak}` : bind.ref !== undefined ? `ref:${bind.ref}` : bind.id;
+      }).sort();
       sets.push(`${name}=[${ids.join('+')}]`);
     } else {
       const ids = [model.binds[solution.def[k]!]!.id, ...solution.mutators[k]!.map(m => model.binds[m]!.id)].sort();
@@ -429,6 +437,8 @@ export function parseCorpus(text: string): Corpus {
 export interface GenOptions {
   readonly sets: boolean;
   readonly mutators: boolean;
+  /** some set elements are references to other keys, weak or not */
+  readonly references: boolean;
   readonly maxKeys: number;
   readonly maxAxes: number;
 }
@@ -486,7 +496,27 @@ export function generateModel(random: Random, id: string, options: GenOptions): 
   for (let i = 0; i < keyCount; i++) {
     if (isSet[i] === true) {
       sets.push(name(i));
-      for (let e = random.intn(4); e > 0; e--) {
+      // A reference goes to a later key that is not a set, so that the model stays acyclic, and
+      // a set refers to a key at most once: upstream identifies a reference by its target.
+      const referred = new Set<number>();
+      for (let e = random.intn(options.references ? 5 : 4); e > 0; e--) {
+        const later: number[] = [];
+        for (let j = i + 1; j < keyCount; j++) {
+          if (isSet[j] !== true && !referred.has(j)) {
+            later.push(j);
+          }
+        }
+        const x = options.references && later.length > 0 ? random.float() : 1;
+        if (x < 0.55) {
+          const target = later[random.intn(later.length)]!;
+          referred.add(target);
+          if (x < 0.4) {
+            binds.push({ id: nextId('w'), kind: 'element', key: name(i), tags: randomTags(0.35), deps: [], weak: name(target), ref: undefined });
+          } else {
+            binds.push({ id: nextId('r'), kind: 'element', key: name(i), tags: randomTags(0.35), deps: [name(target)], weak: undefined, ref: name(target) });
+          }
+          continue;
+        }
         binds.push({ id: nextId('e'), kind: 'element', key: name(i), tags: randomTags(0.35), deps: randomDeps(i), weak: undefined, ref: undefined });
       }
     } else if (options.mutators && random.chance(0.25)) {
