@@ -11,6 +11,20 @@ export class DistageError extends Error {
   }
 }
 
+/** Says what a value is, for a message about an argument that is not what was expected. */
+export function describeArgument(value: unknown): string {
+  if (value === null || value === undefined) {
+    return String(value);
+  }
+  if (typeof value === 'string') {
+    return JSON.stringify(value);
+  }
+  if (typeof value === 'object') {
+    return Array.isArray(value) ? 'a list' : 'an object';
+  }
+  return `a ${typeof value}`;
+}
+
 export interface DefinitionProblem {
   readonly message: string;
   /** Where the faulty definition was written, when that is known. */

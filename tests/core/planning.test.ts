@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { Activation, Axis, type AxisPoint, DIKey, Injector, ModuleDef, PlanningError, type PlanningIssue } from '../../src/distage/index.js';
+import { Activation, Axis, type AxisPoint, DIKey, DistageError, Injector, ModuleDef, PlanningError, type PlanningIssue } from '../../src/distage/index.js';
+import { rejection, thrown } from '../support/async.js';
 
 class Config {
   constructor(readonly name: string) {}
@@ -338,5 +339,46 @@ describe('a parent locator', () => {
     const closed = injector.produce(new ModuleDef(), []);
     closed.closeSync();
     expect(() => Injector.inherit(closed).plan(new ModuleDef(), [])).toThrow(/the parent locator is closed/);
+  });
+});
+
+describe('a call that is not as declared', () => {
+  // a program without types, or one with a cast, can pass anything: it gets an error that says what was expected
+  class Other {}
+  const module = new ModuleDef().make(Other).from().type(Other);
+  const unfinished = new ModuleDef().make(Other) as never;
+  const refused = /got a definition that is not finished: make\(\.\.\.\), many\(\.\.\.\), modify\(\.\.\.\) and makeSubcontext\(\.\.\.\) are modules only after/;
+
+  it.each<[string, () => unknown, RegExp]>([
+    ['plan: an unfinished definition for a module', () => injector.plan(unfinished, [Other]), refused],
+    ['plan: the source of a definition for a module', () => injector.plan(new ModuleDef().make(Other).from() as never, [Other]), refused],
+    ['plan: no module', () => injector.plan(undefined as never, [Other]), /plan expects a module, got undefined/],
+    ['produce: an unfinished definition', () => injector.produce(unfinished, [Other]), /produce expects a plan or a module, got a definition that is not finished/],
+    ['verify: an unfinished definition', () => injector.verify(unfinished, [Other]), /verify expects a module, got a definition that is not finished/],
+    ['run: an unfinished definition', () => injector.run(unfinished, [Other], () => 1), /run expects a module, got a definition that is not finished/],
+    ['append: an unfinished definition', () => module.append(unfinished), /append expects modules, got a definition that is not finished/],
+    ['overriddenBy: no module', () => module.overriddenBy(undefined as never), /overriddenBy expects a module, got undefined/],
+    ['plan: no roots', () => injector.plan(module, undefined as never), /plan expects the list of the keys that are needed, got undefined/],
+    ['plan: a class where the list of roots belongs', () => injector.plan(module, Other as never), /plan expects the list of the keys that are needed, got a function/],
+    ['verify: no roots', () => injector.verify(module, undefined as never), /verify expects the list of the keys that are needed/],
+    ['plan: an activation that is not one', () => injector.plan(module, [Other], { activation: 'repo:prod' } as never), /the activation must be an Activation, got "repo:prod"/],
+    ['plan: options that are not an object', () => injector.plan(module, [Other], 'repo:prod' as never), /the options must be an object, got "repo:prod"/],
+    ['verify: excluded combinations that are not activations', () => injector.verify(module, [Other], { exclude: ['repo:prod'] } as never), /exclude must be a list of activations/],
+    ['verify: provided keys that are not a list', () => injector.verify(module, [Other], { provided: Other } as never), /provided must be a list of keys/],
+    ['run: something that is not a function', () => injector.run(module, [Other], 1 as never), /run expects a function, got a number/],
+    ['run: keys that are not a list', () => injector.run(module, Other as never, () => 1), /run expects the list of the keys that are needed/],
+  ])('is refused with a message: %s', (_, run, message) => {
+    const error = thrown(run);
+    expect(error).toBeInstanceOf(DistageError);
+    expect(String(error)).toMatch(message);
+  });
+
+  it('is refused before anything is constructed, by run and by runAsync', async () => {
+    const log: string[] = [];
+    const tracked = new ModuleDef().make(Other).from().resource([], () => { log.push('made'); return new Other(); }, () => { log.push('released'); });
+    expect(() => injector.run(tracked, [Other], 1 as never)).toThrow(/run expects a function/);
+    expect(String(await rejection(() => injector.runAsync(tracked, [Other], undefined as never)))).toMatch(/runAsync expects a function, got undefined/);
+    expect(String(await rejection(() => injector.produceAsync(unfinished, [Other])))).toMatch(/produceAsync expects a plan or a module/);
+    expect(log).toEqual([]);
   });
 });

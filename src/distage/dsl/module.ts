@@ -1,6 +1,6 @@
 import { Axis, AxisPoint, AxisSpace, normalisePoints } from '../model/axis.js';
 import { Binding, type BindingKind, type SubcontextDefinition } from '../model/binding.js';
-import { DefinitionError } from '../model/errors.js';
+import { DefinitionError, describeArgument } from '../model/errors.js';
 import { Functoid } from '../model/functoid.js';
 import { type AnyKey, DIKey, type KeyLike, type TypeOf, type TypesOf } from '../model/key.js';
 import type { Lifecycle } from '../model/lifecycle.js';
@@ -307,6 +307,7 @@ export class ModuleDef {
 
   /** The module with the definitions of the others added. A definition that is there already stays once. */
   append(...others: ModuleDef[]): ModuleDef {
+    others.forEach(other => requireModule(other, 'append expects modules', this.append));
     return new ModuleDef([...this.bindings, ...others.flatMap(other => other.bindings)]);
   }
 
@@ -317,6 +318,7 @@ export class ModuleDef {
    * are not replaced: those of `over` are added.
    */
   overriddenBy(over: ModuleDef): ModuleDef {
+    requireModule(over, 'overriddenBy expects a module', this.overriddenBy);
     const replacing = (binding: Binding): boolean => binding.kind === 'make' || binding.kind === 'set';
     const overriding = new Set(over.bindings);
     const replaced = over.bindings.filter(replacing).map(binding => binding.key);
@@ -360,4 +362,23 @@ export class ModuleDef {
   toString(): string {
     return this.bindings.length === 0 ? 'ModuleDef()' : `ModuleDef(\n${this.bindings.map(binding => `  ${binding}`).join('\n')}\n)`;
   }
+}
+
+/**
+ * Refuses what is not a module: a program without types can pass anything. A definition that was
+ * not finished is the usual mistake and is named as such. `entry` is the function that the user
+ * called.
+ * @internal
+ */
+export function requireModule(value: unknown, expectation: string, entry: Function): asserts value is ModuleDef {
+  if (value instanceof ModuleDef) {
+    return;
+  }
+  const unfinished = [MakeDsl, ManyDsl, ModifyDsl, SubcontextDsl, FromDsl, SubcontextFrom].some(step => value instanceof step);
+  fail(
+    unfinished
+      ? `${expectation}, got a definition that is not finished: make(...), many(...), modify(...) and makeSubcontext(...) are modules only after from().value(...), by(...) and the like`
+      : `${expectation}, got ${describeArgument(value)}`,
+    entry,
+  );
 }

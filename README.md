@@ -216,7 +216,9 @@ as it was, so a module can be shared, extended for a test and combined without s
 
 Mistakes that a definition shows by itself throw a `DefinitionError` where it is written: a class
 whose constructor takes parameters and is not described, a function with more parameters than
-keys, two choices of one axis. Each binding remembers the file and line where it was written, and
+keys, two choices of one axis. A definition that is not finished, such as `module.make(Config)`
+without `from()...`, is not a module: the compiler says so, and where there is no compiler the
+injector and `append` do. Each binding remembers the file and line where it was written, and
 every later message says it.
 
 ### Describing a constructor

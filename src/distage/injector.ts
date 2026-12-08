@@ -1,7 +1,7 @@
-import type { ModuleDef } from './dsl/module.js';
+import { type ModuleDef, requireModule } from './dsl/module.js';
 import { Activation } from './model/axis.js';
 import type { Binding } from './model/binding.js';
-import { DefinitionError, DistageError, PlanningError } from './model/errors.js';
+import { DefinitionError, DistageError, PlanningError, describeArgument } from './model/errors.js';
 import { type AnyKey, DIKey, KeyMap, type TypesOf } from './model/key.js';
 import { CompiledModule, axesOf } from './planner/compile.js';
 import { Plan } from './planner/plan.js';
@@ -46,6 +46,25 @@ function sameIssue(a: VerificationIssue, b: VerificationIssue): boolean {
     && sameKeys(a.issue.cycle, b.issue.cycle)
     && a.issue.bindings.length === b.issue.bindings.length
     && a.issue.bindings.every((binding, i) => binding === b.issue.bindings[i]);
+}
+
+/** Refuses roots that are not a list: a program without types can pass anything. */
+function requireKeys(keys: unknown, where: string): asserts keys is readonly AnyKey[] {
+  if (!Array.isArray(keys)) {
+    throw new DistageError(`distage: ${where} expects the list of the keys that are needed, got ${describeArgument(keys)}`);
+  }
+}
+
+function requireOptions(options: unknown, where: string): void {
+  if (options !== undefined && (typeof options !== 'object' || options === null)) {
+    throw new DistageError(`distage: ${where}: the options must be an object, got ${describeArgument(options)}`);
+  }
+}
+
+function requireFunction(fn: unknown, where: string): void {
+  if (typeof fn !== 'function') {
+    throw new DistageError(`distage: ${where} expects a function, got ${describeArgument(fn)}`);
+  }
 }
 
 function uniqueKeys(keys: readonly AnyKey[]): DIKey<unknown>[] {
@@ -103,7 +122,18 @@ export class Injector {
    * lists every defect found, each with the path from a root to the key at fault.
    */
   plan(module: ModuleDef, roots: readonly AnyKey[], options?: PlanOptions): Plan {
+    return this.planFor('plan', 'a module', this.plan, module, roots, options);
+  }
+
+  /** `where` and `entry` are the method that the user called, for the messages about arguments that are not as declared. */
+  private planFor(where: string, what: string, entry: Function, module: ModuleDef, roots: readonly AnyKey[], options: PlanOptions | undefined): Plan {
+    requireModule(module, `${where} expects ${what}`, entry);
+    requireKeys(roots, where);
+    requireOptions(options, where);
     const activation = options?.activation ?? Activation.empty;
+    if (!(activation instanceof Activation)) {
+      throw new DistageError(`distage: ${where}: the activation must be an Activation, got ${describeArgument(activation)}`);
+    }
     const space = axesOf(module, activation.points);
     if (space.problems.length > 0) {
       throw new DefinitionError(space.problems);
@@ -117,14 +147,15 @@ export class Injector {
     return compiled.plan(activation, solution);
   }
 
-  private planOf(planOrModule: Plan | ModuleDef, roots: readonly AnyKey[] | undefined, options: PlanOptions | undefined): Plan {
+  private planOf(where: string, entry: Function, planOrModule: Plan | ModuleDef, roots: readonly AnyKey[] | undefined, options: PlanOptions | undefined): Plan {
     if (planOrModule instanceof Plan) {
       return planOrModule;
     }
+    requireModule(planOrModule, `${where} expects a plan or a module`, entry);
     if (roots === undefined) {
       throw new DistageError('distage: a module is produced for roots: pass the keys that are needed');
     }
-    return this.plan(planOrModule, roots, options);
+    return this.planFor(where, 'a plan or a module', entry, planOrModule, roots, options);
   }
 
   /**
@@ -138,7 +169,7 @@ export class Injector {
   produce(plan: Plan): Locator;
   produce(module: ModuleDef, roots: readonly AnyKey[], options?: PlanOptions): Locator;
   produce(planOrModule: Plan | ModuleDef, roots?: readonly AnyKey[], options?: PlanOptions): Locator {
-    return executeSync(this.planOf(planOrModule, roots, options), this.parent, new KeyMap(), undefined);
+    return executeSync(this.planOf('produce', this.produce, planOrModule, roots, options), this.parent, new KeyMap(), undefined);
   }
 
   /**
@@ -149,7 +180,7 @@ export class Injector {
   produceAsync(plan: Plan): Promise<Locator>;
   produceAsync(module: ModuleDef, roots: readonly AnyKey[], options?: PlanOptions): Promise<Locator>;
   async produceAsync(planOrModule: Plan | ModuleDef, roots?: readonly AnyKey[], options?: PlanOptions): Promise<Locator> {
-    return executeAsync(this.planOf(planOrModule, roots, options), this.parent, new KeyMap(), undefined);
+    return executeAsync(this.planOf('produceAsync', this.produceAsync, planOrModule, roots, options), this.parent, new KeyMap(), undefined);
   }
 
   /**
@@ -157,15 +188,19 @@ export class Injector {
    * everything, whatever the function does. Returns what the function returned.
    */
   run<const Deps extends readonly AnyKey[], R>(module: ModuleDef, deps: Deps, fn: (...args: TypesOf<Deps>) => R, options?: PlanOptions): R {
+    requireKeys(deps, 'run');
+    requireFunction(fn, 'run');
     const keys = deps.map(dep => DIKey.from(dep));
-    const locator = this.produce(module, keys, options);
+    const locator = executeSync(this.planFor('run', 'a module', this.run, module, keys, options), this.parent, new KeyMap(), undefined);
     return useSync(locator, () => fn(...(keys.map(key => locator.get(key)) as TypesOf<Deps>)));
   }
 
   /** {@link run} for modules with asynchronous providers or releases, and for asynchronous functions. */
   async runAsync<const Deps extends readonly AnyKey[], R>(module: ModuleDef, deps: Deps, fn: (...args: TypesOf<Deps>) => R, options?: PlanOptions): Promise<Awaited<R>> {
+    requireKeys(deps, 'runAsync');
+    requireFunction(fn, 'runAsync');
     const keys = deps.map(dep => DIKey.from(dep));
-    const locator = await this.produceAsync(module, keys, options);
+    const locator = await executeAsync(this.planFor('runAsync', 'a module', this.runAsync, module, keys, options), this.parent, new KeyMap(), undefined);
     return useAsync(locator, () => fn(...(keys.map(key => locator.get(key)) as TypesOf<Deps>)));
   }
 
@@ -177,7 +212,17 @@ export class Injector {
    * Throws a {@link DefinitionError} for mistakes in definitions; everything else is in the result.
    */
   verify(module: ModuleDef, roots: readonly AnyKey[], options?: VerifyOptions): VerificationResult {
+    requireModule(module, 'verify expects a module', this.verify);
+    requireKeys(roots, 'verify');
+    requireOptions(options, 'verify');
     const exclude = options?.exclude ?? [];
+    const provided = options?.provided ?? [];
+    if (!Array.isArray(exclude) || !exclude.every(excluded => excluded instanceof Activation)) {
+      throw new DefinitionError([{ message: "verify: exclude must be a list of activations, such as [Activation.of(Repo.is('dummy'), Mode.is('live'))]", origin: undefined }]);
+    }
+    if (!Array.isArray(provided)) {
+      throw new DefinitionError([{ message: `verify: provided must be a list of keys, got ${describeArgument(provided)}`, origin: undefined }]);
+    }
     const budget = options?.budget ?? DEFAULT_BUDGET;
     if (!Number.isInteger(budget) || budget < 1) {
       throw new DefinitionError([{ message: `verify: the budget must be a positive integer, got ${budget}`, origin: undefined }]);
@@ -195,7 +240,7 @@ export class Injector {
     }
     const fromParent = this.provided();
     const declared = new KeyMap<true>();
-    for (const key of options?.provided ?? []) {
+    for (const key of provided) {
       declared.set(DIKey.from(key), true);
     }
     const compiled = new CompiledModule(module, rootKeys, space.axes, key => declared.has(key) || fromParent(key));
