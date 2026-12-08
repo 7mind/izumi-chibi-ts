@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -131,10 +130,13 @@ describe('a class without a description', () => {
 
 describe('@Reflected as a standard decorator', () => {
   // The test runner transforms decorators the legacy way, so a program that uses the standard
-  // ones is compiled by tsc and run by node.
+  // ones is compiled by tsc and run by node. It is compiled into build/, as the examples are, and
+  // not into a temporary directory: a run that is cut short while the compiler works (the
+  // mutation check stops at the first failure) would leave a new directory behind every time.
   it('describes the constructor in a program compiled without experimentalDecorators', { timeout: 120_000 }, () => {
     const root = fileURLToPath(new URL('../..', import.meta.url));
-    const out = mkdtempSync(join(tmpdir(), 'chibi-standard-decorators-'));
+    const out = join(root, 'build/standard-decorators');
+    rmSync(out, { recursive: true, force: true });
     try {
       execFileSync(join(root, 'node_modules/.bin/tsc'), ['-p', join(root, 'tests/fixtures/standard-decorators'), '--outDir', out], { cwd: root, stdio: 'pipe' });
       const printed = execFileSync(process.execPath, [join(out, 'tests/fixtures/standard-decorators/main.js')], { encoding: 'utf8' });
