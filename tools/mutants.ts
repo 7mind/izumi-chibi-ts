@@ -24,6 +24,7 @@ interface Mutant {
 const SOLVER = 'src/distage/solver';
 const MODEL = 'src/distage/model';
 const RUNTIME = 'src/distage/runtime';
+const ROLES = 'src/roles';
 
 const MUTANTS: readonly Mutant[] = [
   // ---- the selection rule ----
@@ -66,6 +67,37 @@ const MUTANTS: readonly Mutant[] = [
   { name: 'lifecycle: a mapped lifecycle releases the original', file: `${MODEL}/lifecycle.ts`, find: '          return { value: fn(acquired.value), release: acquired.release };', replace: '          return { value: fn(acquired.value), release: undefined };' },
   { name: 'lifecycle: a chained lifecycle releases the inner value first', file: `${MODEL}/lifecycle.ts`, find: 'releaseBoth(inner.release, outer.release)', replace: 'releaseBoth(outer.release, inner.release)' },
   { name: 'lifecycle: the outer value is released when the inner acquisition fails', file: `${MODEL}/lifecycle.ts`, find: 'inner.then(combine, error => releaseAndRethrow(outer.release, error))', replace: 'inner.then(combine)' },
+  // ---- roles ----
+  { name: 'roles: nothing is planned or constructed for a command line that is refused', file: `${ROLES}/commandline.ts`, find: '  if (problems.length > 0) {\n    const aboutOptions', replace: '  if (problems.length > 99) {\n    const aboutOptions' },
+  { name: 'roles: a required role that the command line names is launched once', file: `${ROLES}/commandline.ts`, find: '    if (!seen.has(role.role)) {', replace: '    if (true as boolean) {' },
+  { name: 'roles: an unknown level or format of the log is refused', file: `${ROLES}/commandline.ts`, find: '    if (parsed === undefined) {\n      problems.push(`unknown log', replace: '    if (false as boolean) {\n      problems.push(`unknown log' },
+  { name: 'roles: free arguments for a role that takes none are refused', file: `${ROLES}/role.ts`, find: '    freeArgsAllowed: descriptor.freeArgs === true,', replace: '    freeArgsAllowed: true,' },
+  { name: 'roles: two choices on one axis are refused', file: `${ROLES}/activation.ts`, find: '  if (conflicts.length > 0) {', replace: '  if (conflicts.length > 99) {' },
+  { name: 'roles: two components under one role name are refused', file: `${ROLES}/info.ts`, find: '    } else if (!first.key.equals(binding.key)) {', replace: '    } else if (false as boolean) {' },
+  { name: 'roles: the bindings of one role declare it alike', file: `${ROLES}/info.ts`, find: '    } else if (!sameDeclaration(first, declaration)) {', replace: '    } else if (false as boolean) {' },
+  { name: 'roles: a choice of -u replaces the default on its axis, and the default holds elsewhere', file: `${ROLES}/launcher.ts`, find: '(this.definition.defaultActivation ?? Activation.empty).with(...accepted.choices)', replace: 'Activation.of(...accepted.choices)' },
+  { name: 'roles: a binding of the application replaces the one of the launcher', file: `${ROLES}/launcher.ts`, find: 'withEntries.overriddenBy(this.definition.module)', replace: 'withEntries.append(this.definition.module)' },
+  { name: 'roles: the log has the level of the command line', file: `${ROLES}/launcher.ts`, find: 'createLogger({ level: accepted.logLevel,', replace: 'createLogger({ level: \'info\',' },
+  { name: 'roles: tasks and services run in the order of the command line', file: `${ROLES}/launcher.ts`, find: 'launch.roles.filter(({ role }) => role.kind === kind)', replace: '[...launch.roles].reverse().filter(({ role }) => role.kind === kind)' },
+  { name: 'roles: a role is given the signal of the launch', file: `${ROLES}/role.ts`, find: 'return (component as { readonly start: Start }).start(args, signal);', replace: 'return (component as { readonly start: Start }).start(args, undefined as never);' },
+  { name: 'roles: a task that fails ends the launch', file: `${ROLES}/running.ts`, find: '      return { phase: \'task\', role: id, cause };', replace: '      continue;' },
+  { name: 'roles: a launch that was asked to end starts no further task', file: `${ROLES}/running.ts`, find: '    if (signal.aborted) {\n      return { phase: \'interrupt\', role: id, cause: signal.reason };', replace: '    if (false as boolean) {\n      return { phase: \'interrupt\', role: id, cause: signal.reason };' },
+  { name: 'roles: a launch that was asked to end starts no further service', file: `${ROLES}/running.ts`, find: '    if (signal.aborted) {\n      break;', replace: '    if (false as boolean) {\n      break;' },
+  { name: 'roles: services are stopped in the reverse order of their start', file: `${ROLES}/running.ts`, find: '[...running].reverse()', replace: '[...running]' },
+  { name: 'roles: every service is stopped when one fails to stop', file: `${ROLES}/running.ts`, find: '      log.error(\'Role failed to stop\', { role: id, error: describeCause(cause) });\n      continue;', replace: '      log.error(\'Role failed to stop\', { role: id, error: describeCause(cause) });\n      break;' },
+  { name: 'roles: the services that run are stopped when one fails to start', file: `${ROLES}/launcher.ts`, find: 'return [...failed, ...(await stopServices(running, log))];', replace: 'return [...failed, ...(await stopServices(failure === undefined ? running : [], log))];' },
+  { name: 'roles: what was acquired is released after a failure too', file: `${ROLES}/launcher.ts`, find: '        await locator.close();', replace: '        if (failures.length === 0) {\n          await locator.close();\n        }' },
+  { name: 'roles: a release that fails is a failure of the launch', file: `${ROLES}/launcher.ts`, find: '        failures.push({ phase: \'release\', role: undefined, cause });', replace: '' },
+  { name: 'roles: a cause given to the shutdown initiator makes the launch fail', file: `${ROLES}/launcher.ts`, find: '(shutdown.cause() === undefined ? [] :', replace: '(true as boolean ? [] :' },
+  { name: 'roles: only the first call of the shutdown initiator counts', file: `${ROLES}/shutdown.ts`, find: '        if (request !== undefined) {\n          return;\n        }', replace: '' },
+  { name: 'roles: a launch leaves no listener on its signal', file: `${ROLES}/launcher.ts`, find: '      signal.removeEventListener(ABORT, onAbort);', replace: '' },
+  { name: 'roles: the bundled roles are not among the roles that :all-tasks and :all-roles run', file: `${ROLES}/launcher.ts`, find: '.filter(({ role }) => !role.bundled)', replace: '.filter(() => true)' },
+  { name: 'roles: the wiring check verifies the module that a launch plans', file: `${ROLES}/launcher.ts`, find: 'return new Injector().verify(module, selected.roles.map(role => role.key)', replace: 'return new Injector().verify(this.definition.module, selected.roles.map(role => role.key)' },
+  { name: 'roles: an excluded combination of several choices forbids them together only', file: `${ROLES}/check.ts`, find: '      combinations.push(Activation.of(...choices.points));', replace: '      combinations.push(...choices.points.map(point => Activation.of(point)));' },
+  { name: 'roles: a second signal ends the process', file: `${ROLES}/main.ts`, find: '    // from now on a signal has its default effect: it ends the process\n    unlisten();', replace: '    // from now on a signal has its default effect: it ends the process' },
+  { name: 'roles: the exit status is 1 after a failure', file: `${ROLES}/main.ts`, find: '    status = EXIT_FAILURE;', replace: '    status = EXIT_SUCCESS;' },
+  { name: 'roles: the process exits when what was written has left it', file: `${ROLES}/main.ts`, find: '  await flushed(host.stdout);\n  await flushed(host.stderr);', replace: '' },
+  { name: 'roles: the process stays alive while the launch runs', file: `${ROLES}/main.ts`, find: '  const release = keepAlive();', replace: '  const release = (): void => undefined;' },
 ];
 
 function run(args: readonly string[]): boolean {
