@@ -139,6 +139,15 @@ describe('verification', () => {
     const parent = injector.produce(new ModuleDef().make(Config).from().value(new Config('parent')), [Config]);
     expect(Injector.inherit(parent).verify(app, [Service]).ok).toBe(true);
   });
+
+  it('counts keys that are declared as provided as available, without a locator that has them', () => {
+    expect(injector.verify(app, [Service], { provided: [Config] }).ok).toBe(true);
+    expect(injector.verify(app, [Service], { provided: [DIKey.of(Config).named('other')] }).ok).toBe(false);
+    // a binding of the module still wins over what is provided
+    const bound = app.make(Config).tagged(Repo, 'prod').from().value(new Config('own'));
+    const result = injector.verify(bound, [Service], { provided: [Config] });
+    expect([result.ok, result.unused]).toEqual([true, []]);
+  });
 });
 
 describe('verification and planning', () => {

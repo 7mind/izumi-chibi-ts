@@ -26,6 +26,11 @@ export interface VerifyOptions {
   readonly budget?: number;
   /** Accept bindings that no activation selects. */
   readonly allowUnused?: boolean;
+  /**
+   * Keys that are available from outside without a binding, as the components of a parent locator
+   * are: for verifying a module that is produced under a parent, where there is no parent yet.
+   */
+  readonly provided?: readonly AnyKey[];
 }
 
 function uniqueKeys(keys: readonly AnyKey[]): DIKey<unknown>[] {
@@ -169,7 +174,12 @@ export class Injector {
       throw new DefinitionError(space.problems);
     }
     const rootKeys = uniqueKeys(roots);
-    const compiled = new CompiledModule(module, rootKeys, space.axes, this.provided());
+    const fromParent = this.provided();
+    const declared = new KeyMap<true>();
+    for (const key of options?.provided ?? []) {
+      declared.set(DIKey.from(key), true);
+    }
+    const compiled = new CompiledModule(module, rootKeys, space.axes, key => declared.has(key) || fromParent(key));
     const verdict = verify(compiled.indexed, { excluded: exclude.map(excluded => compiled.points(excluded.points)), budget, onFinding: undefined });
     const issues: VerificationIssue[] = verdict.findings.map(finding => ({
       // planning under the example gives the path to the key and the bindings that ask for it

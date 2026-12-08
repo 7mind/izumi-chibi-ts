@@ -569,6 +569,8 @@ under some of them, each with an activation that shows it. The example under
 
 - `exclude` lists combinations of choices that never occur together; an activation that has all
   the choices of one of them is not examined.
+- `provided` lists keys that come from outside without a binding, as the components of a parent
+  locator do.
 - The result also lists the bindings that no activation selects, such as a default beside
   alternatives for every choice. They make the result not ok unless `allowUnused: true`.
 - A search that ran out of its `budget` is `incomplete` and not ok: it says nothing about what it
